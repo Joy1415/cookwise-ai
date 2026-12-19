@@ -12,7 +12,6 @@ sys.path.append(str(Path(__file__).parent))
 
 from dotenv import load_dotenv
 from config import DEFAULT_CONFIG, RAGConfig
-from rag_modules.query_trace import QueryTrace, RecipeSource
 from rag_modules import (
     DataPreparationModule,
     IndexConstructionModule,
@@ -136,86 +135,112 @@ class RecipeRAGSystem:
         Returns:
             生成的回答或生成器
         """
-        answer, _ = self.ask_with_trace(question, stream)
-        return answer
-
-    def ask_with_trace(self, question: str, stream: bool = False):
-        """返回 (回答或生成器, 本次检索记录)。流式耗时在消费完生成器后写入。"""
         if not all([self.retrieval_module, self.generation_module]):
             raise ValueError("请先构建知识库")
+        
+        print(f"\n❓ 用户问题: {question}")
 
-        trace = QueryTrace(question)
-        generation = self.generation_module
-        with trace.measure("查询分析"):
-            intent = generation.analyze_query_intent(
-                question, DataPreparationModule.get_supported_categories(),
-                DataPreparationModule.get_supported_difficulties(),
-            )
-            trace.route = intent["route"]
-            trace.corrected_query = intent["corrected_query"]
-            trace.filters = self._extract_filters_from_query(trace.corrected_query)
-            trace.filters.update(intent["filters"])
+        # 1. 查询路由 + 错别字纠错 + 元数据过滤提取（单次 LLM 调用）
+        categories = DataPreparationModule.get_supported_categories()
+        difficulties = DataPreparationModule.get_supported_difficulties()
+        intent = self.generation_module.analyze_query_intent(question, categories, difficulties)
+        route_type = intent["route"]
+        effective_query = intent["corrected_query"]
+        print(f"🎯 查询类型: {route_type}")
+        if effective_query != question:
+            print(f"✏️ 错别字纠错: '{question}' → '{effective_query}'")
 
-        trace.rewritten_query = trace.corrected_query
-        if trace.route != "list":
-            with trace.measure("查询重写"):
-                trace.rewritten_query = generation.query_rewrite(trace.corrected_query)
+        # 2. 智能查询重写（根据路由类型）
+        if route_type == 'list':
+            # 列表查询保持纠错后的原查询
+            rewritten_query = effective_query
+            print(f"📝 列表查询保持原样: {effective_query}")
+        else:
+            # 详细查询和一般查询使用智能重写
+            print("🤖 智能分析查询...")
+            rewritten_query = self.generation_module.query_rewrite(effective_query)
 
-        chunks = self.retrieval_module.search(
-            trace.rewritten_query, trace.filters, self.config.top_k, trace,
-        )
-        if not chunks:
-            trace.notice = "候选块均未通过筛选。" if trace.ranking else "两路检索均未召回文档。"
-            return "抱歉，没有找到相关的食谱信息。请尝试其他菜品名称或关键词。", trace
+        # 3. 检索相关子块（规则提取与 LLM 结构化提取合并，LLM 优先）
+        print("🔍 检索相关文档...")
+        filters = self._extract_filters_from_query(effective_query)
+        filters.update(intent["filters"])
+        if filters:
+            print(f"应用过滤条件: {filters}")
+            relevant_chunks = self.retrieval_module.metadata_filtered_search(rewritten_query, filters, top_k=self.config.top_k)
+        else:
+            relevant_chunks = self.retrieval_module.hybrid_search(rewritten_query, top_k=self.config.top_k)
 
-        with trace.measure("食谱回溯"):
-            parents = self.data_module.get_parent_documents(chunks)
-            if not parents:
-                trace.notice = "已命中子块，但找不到对应的原文。请检查索引与知识库是否一致。"
-                return "暂时无法读取匹配的食谱原文。", trace
-            docs = parents
-            if trace.route != "list":
-                docs = [doc for doc, _ in generation.context_entries(parents)]
-                if len(docs) < len(parents):
-                    trace.notice = f"受上下文长度限制，{len(parents) - len(docs)} 篇食谱未送入模型。"
-                if not docs:
-                    return "匹配的食谱过长，无法放入当前上下文。", trace
-            trace.sources = [self._source(doc, chunks) for doc in docs]
+        # 显示检索到的子块信息
+        if relevant_chunks:
+            chunk_info = []
+            for chunk in relevant_chunks:
+                dish_name = chunk.metadata.get('dish_name', '未知菜品')
+                # 尝试从内容中提取章节标题
+                content_preview = chunk.page_content[:100].strip()
+                if content_preview.startswith('#'):
+                    # 如果是标题开头，提取标题（仅取第一行）
+                    title_end = content_preview.find('\n') if '\n' in content_preview else len(content_preview)
+                    section_title = content_preview[:title_end].replace('#', '').strip()
+                    chunk_info.append(f"{dish_name}({section_title})")
+                else:
+                    chunk_info.append(f"{dish_name}(内容片段)")
 
-        if trace.route == "list":
-            with trace.measure("整理推荐"):
-                return generation.generate_list_answer(question, docs), trace
+            print(f"找到 {len(relevant_chunks)} 个相关文档块: {', '.join(chunk_info)}")
+        else:
+            print(f"找到 {len(relevant_chunks)} 个相关文档块")
 
-        if stream:
-            generate = (generation.generate_step_by_step_answer_stream if trace.route == "detail"
-                        else generation.generate_basic_answer_stream)
+        # 4. 检查是否找到相关内容
+        if not relevant_chunks:
+            return "抱歉，没有找到相关的食谱信息。请尝试其他菜品名称或关键词。"
 
-            def timed_stream():
-                with trace.measure("流式回答"):
-                    yield from generate(question, docs)
+        # 5. 根据路由类型选择回答方式
+        if route_type == 'list':
+            # 列表查询：直接返回菜品名称列表
+            print("📋 生成菜品列表...")
+            relevant_docs = self.data_module.get_parent_documents(relevant_chunks)
 
-            return timed_stream(), trace
+            # 显示找到的文档名称
+            doc_names = []
+            for doc in relevant_docs:
+                dish_name = doc.metadata.get('dish_name', '未知菜品')
+                doc_names.append(dish_name)
 
-        generate = (generation.generate_step_by_step_answer if trace.route == "detail"
-                    else generation.generate_basic_answer)
-        with trace.measure("生成回答"):
-            return generate(question, docs), trace
+            if doc_names:
+                print(f"找到文档: {', '.join(doc_names)}")
 
-    def _source(self, doc, chunks) -> RecipeSource:
-        """保存知识库相对路径与命中片段，不把本机绝对路径写到网页。"""
-        meta = doc.metadata
-        path = Path(meta.get("source", ""))
-        try:
-            relative = path.resolve().relative_to(Path(self.config.data_path).resolve()).as_posix()
-        except ValueError:
-            relative = path.name
-        excerpts = [
-            chunk.page_content.strip()[:240] for chunk in chunks
-            if chunk.metadata.get("parent_id") == meta["parent_id"]
-        ]
-        return RecipeSource(meta.get("dish_name", "未知菜品"), relative,
-                            meta.get("category", "未知"), meta.get("difficulty", "未知"), excerpts)
-    
+            return self.generation_module.generate_list_answer(question, relevant_docs)
+        else:
+            # 详细查询：获取完整文档并生成详细回答
+            print("获取完整文档...")
+            relevant_docs = self.data_module.get_parent_documents(relevant_chunks)
+
+            # 显示找到的文档名称
+            doc_names = []
+            for doc in relevant_docs:
+                dish_name = doc.metadata.get('dish_name', '未知菜品')
+                doc_names.append(dish_name)
+
+            if doc_names:
+                print(f"找到文档: {', '.join(doc_names)}")
+            else:
+                print(f"对应 {len(relevant_docs)} 个完整文档")
+
+            print("✍️ 生成详细回答...")
+
+            # 根据路由类型自动选择回答模式
+            if route_type == "detail":
+                # 详细查询使用分步指导模式
+                if stream:
+                    return self.generation_module.generate_step_by_step_answer_stream(question, relevant_docs)
+                else:
+                    return self.generation_module.generate_step_by_step_answer(question, relevant_docs)
+            else:
+                # 一般查询使用基础回答模式
+                if stream:
+                    return self.generation_module.generate_basic_answer_stream(question, relevant_docs)
+                else:
+                    return self.generation_module.generate_basic_answer(question, relevant_docs)
+
     def _extract_filters_from_query(self, query: str) -> dict:
         """
         从用户问题中提取元数据过滤条件

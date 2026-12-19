@@ -425,9 +425,21 @@ class GenerationIntegrationModule:
         for chunk in chain.stream(query):
             yield chunk
 
-    @staticmethod
-    def context_entries(docs: List[Document], max_length: int = 2000):
-        """来源展示与提示词共用同一长度限制，排除放不进上下文的食谱。"""
+    def _build_context(self, docs: List[Document], max_length: int = 2000) -> str:
+        """
+        构建上下文字符串
+
+        Args:
+            docs: 文档列表
+            max_length: 最大长度
+
+        Returns:
+            格式化的上下文字符串
+        """
+        if not docs:
+            return "暂无相关食谱信息。"
+
+        context_parts = []
         current_length = 0
         
         for i, doc in enumerate(docs, 1):
@@ -447,12 +459,7 @@ class GenerationIntegrationModule:
             if current_length + len(doc_text) > max_length:
                 break
             
-            yield doc, doc_text
+            context_parts.append(doc_text)
             current_length += len(doc_text)
-
-    def _build_context(self, docs: List[Document], max_length: int = 2000) -> str:
-        context_parts = [text for _, text in self.context_entries(docs, max_length)]
-        if not context_parts:
-            return "暂无相关食谱信息。"
         divider = "\n" + "="*50 + "\n"
         return divider + divider.join(context_parts)
