@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Vector database
+vector_index/
+*.faiss
+*.pkl
+
+# Database
+*.db
+*.sqlite3
+
+# Model files & caches
+models/
+.cache/
+
+# Local recipe dataset (confirm redistribution license before publishing)
+data/cook/
+
+# Logs
+logs/
+*.log
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
