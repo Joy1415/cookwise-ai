@@ -10,7 +10,6 @@ from typing import List, Dict, Any
 
 from langchain_text_splitters import MarkdownHeaderTextSplitter
 from langchain_core.documents import Document
-import uuid
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +25,13 @@ class DataPreparationModule:
         'staple': '主食',
         'aquatic': '水产',
         'condiment': '调料',
-        'drink': '饮品'
+        'drink': '饮品',
+        'semi-finished': '半成品',
     }
-    CATEGORY_LABELS = list(set(CATEGORY_MAPPING.values()))
+    # 用 dict.fromkeys 去重并保持顺序；set 的顺序每次运行都可能不同，会让 prompt 不稳定
+    CATEGORY_LABELS = list(dict.fromkeys(CATEGORY_MAPPING.values()))
+    # 不是真实食谱的目录（HowToCook 的示例模板）
+    EXCLUDED_DIRS = {'template'}
     DIFFICULTY_LABELS = ['非常简单', '简单', '中等', '困难', '非常困难']
     
     def __init__(self, data_path: str):
@@ -56,7 +59,9 @@ class DataPreparationModule:
         documents = []
         data_path_obj = Path(self.data_path)
 
-        for md_file in data_path_obj.rglob("*.md"):
+        for md_file in sorted(data_path_obj.rglob("*.md")):
+            if self.EXCLUDED_DIRS.intersection(md_file.relative_to(data_path_obj).parts):
+                continue
             try:
                 # 直接读取文件内容，保持Markdown格式
                 with open(md_file, 'r', encoding='utf-8') as f:
@@ -149,9 +154,6 @@ class DataPreparationModule:
 
         # 为每个chunk添加基础元数据
         for i, chunk in enumerate(chunks):
-            if 'chunk_id' not in chunk.metadata:
-                # 如果没有chunk_id（比如分割失败的情况），则生成一个
-                chunk.metadata['chunk_id'] = str(uuid.uuid4())
             chunk.metadata['batch_index'] = i  # 在当前批次中的索引
             chunk.metadata['chunk_size'] = len(chunk.page_content)
 
@@ -196,8 +198,8 @@ class DataPreparationModule:
                 parent_id = doc.metadata["parent_id"]
 
                 for i, chunk in enumerate(md_chunks):
-                    # 为子块分配唯一ID
-                    child_id = str(uuid.uuid4())
+                    # 确定性ID：同一份数据每次分块得到相同ID，FAISS 缓存里的块和 BM25 的块才能对上
+                    child_id = f"{parent_id}_{i}"
 
                     # 合并原文档元数据和新的标题元数据
                     chunk.metadata.update(doc.metadata)
@@ -216,7 +218,13 @@ class DataPreparationModule:
             except Exception as e:
                 logger.warning(f"文档 {doc.metadata.get('source', '未知')} Markdown分割失败: {e}")
                 # 如果Markdown分割失败，将整个文档作为一个chunk
-                all_chunks.append(doc)
+                fallback = Document(page_content=doc.page_content, metadata={
+                    **doc.metadata,
+                    "chunk_id": f"{doc.metadata['parent_id']}_0",
+                    "doc_type": "child",
+                    "chunk_index": 0,
+                })
+                all_chunks.append(fallback)
 
         logger.info(f"Markdown结构分割完成，生成 {len(all_chunks)} 个结构化块")
         return all_chunks

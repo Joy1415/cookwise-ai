@@ -23,8 +23,7 @@ cookwise-ai/
 │   └── cook/
 ├── vector_index/                 # 向量索引缓存（首次运行自动生成）
 ├── tests/                        # 单元测试
-├── docs/                         # 项目文档与截图
-│   └── images/
+├── notebooks/                    # 原理拆解脚本（逐步打印中间结果）
 ├── main.py                       # 命令行入口
 ├── app.py                        # Streamlit Web 入口
 ├── config.py                     # 项目配置管理

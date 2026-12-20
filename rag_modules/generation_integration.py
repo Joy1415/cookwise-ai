@@ -206,7 +206,51 @@ class GenerationIntegrationModule:
 
         return response
 
+    def clarify_followup(self, question: str, history: List[Dict[str, str]]) -> str:
+        """
+        把依赖上文的追问，改写成可以单独检索的完整问题。
 
+        例如：
+        上文：红烧肉怎么做
+        追问：没有冰糖怎么办
+        改写：红烧肉没有冰糖可以用什么代替
+        """
+        if not history:
+            return question
+
+        # 只取最近几轮，避免上下文过长
+        recent = history[-6:]
+        history_text = "\n".join(
+            f"{'用户' if msg.get('role') == 'user' else '助手'}: {msg.get('content', '')}"
+            for msg in recent
+        )
+
+        prompt = ChatPromptTemplate.from_template("""
+你是烹饪助手的查询改写器。请根据对话历史，把用户的最新追问改写成一个独立、完整、便于检索食谱的问题。
+
+规则：
+1. 若追问依赖上文（如“那没有冰糖呢”“步骤详细点”），补全菜名或主题。
+2. 若追问本身已经完整，保持原意，可微调表达。
+3. 只输出改写后的问题，不要解释。
+
+对话历史：
+{history}
+
+最新追问：
+{question}
+
+改写后的完整问题：""")
+
+        chain = prompt | self.llm | StrOutputParser()
+        rewritten = chain.invoke({
+            "history": history_text,
+            "question": question,
+        }).strip()
+
+        if rewritten and rewritten != question:
+            logger.info("追问已补全: '%s' → '%s'", question, rewritten)
+            return rewritten
+        return question
 
     def query_router(self, query: str) -> str:
         """
@@ -425,7 +469,7 @@ class GenerationIntegrationModule:
         for chunk in chain.stream(query):
             yield chunk
 
-    def _build_context(self, docs: List[Document], max_length: int = 2000) -> str:
+    def _build_context(self, docs: List[Document], max_length: int = 4000) -> str:
         """
         构建上下文字符串
 
@@ -454,11 +498,14 @@ class GenerationIntegrationModule:
             
             # 构建文档文本
             doc_text = f"{metadata_info}\n{doc.page_content}\n"
-            
-            # 检查长度限制
-            if current_length + len(doc_text) > max_length:
-                break
-            
+
+            # 超出预算时：已有内容就停止；第一篇本身超长则截断保留，避免上下文为空
+            remaining = max_length - current_length
+            if len(doc_text) > remaining:
+                if context_parts:
+                    break
+                doc_text = doc_text[:remaining] + "\n……（内容过长，已截断）\n"
+
             context_parts.append(doc_text)
             current_length += len(doc_text)
         divider = "\n" + "="*50 + "\n"

@@ -3,159 +3,205 @@
 """
 
 import logging
-import hashlib
-from typing import List, Dict, Any
+from typing import Any, Dict, List, Optional, Tuple
 
 import jieba
 from langchain_community.vectorstores import FAISS
-from langchain_community.retrievers import BM25Retriever
 from langchain_core.documents import Document
+from rank_bm25 import BM25Okapi
 
 logger = logging.getLogger(__name__)
 
+
+def matches_filters(metadata: Dict[str, Any], filters: Dict[str, Any]) -> bool:
+    """元数据是否满足全部过滤条件；条件值可以是单个值或候选值列表。"""
+    for key, value in filters.items():
+        allowed = value if isinstance(value, (list, tuple, set)) else [value]
+        if metadata.get(key) not in allowed:
+            return False
+    return True
+
+
 class RetrievalOptimizationModule:
-    """检索优化模块 - 负责混合检索和过滤"""
-    
-    def __init__(self, vectorstore: FAISS, chunks: List[Document]):
+    """检索优化模块 - 负责混合检索、元数据前过滤、RRF 融合与可选重排"""
+
+    def __init__(
+        self,
+        vectorstore: FAISS,
+        chunks: List[Document],
+        candidate_k: int = 20,
+        reranker=None,
+    ):
         """
         初始化检索优化模块
-        
+
         Args:
             vectorstore: FAISS向量存储
-            chunks: 文档块列表
+            chunks: 文档块列表（必须与向量索引中的块一致）
+            candidate_k: 每一路召回的候选数量
+            reranker: 可选的重排器，需提供 rerank(query, docs) -> List[float]
         """
         self.vectorstore = vectorstore
         self.chunks = chunks
+        self.candidate_k = candidate_k
+        self.reranker = reranker
         self.setup_retrievers()
 
     def setup_retrievers(self):
-        """设置向量检索器和BM25检索器"""
+        """预先分词并构建 BM25 统计量"""
         logger.info("正在设置检索器...")
 
-        # 向量检索器
-        self.vector_retriever = self.vectorstore.as_retriever(
-            search_type="similarity",
-            search_kwargs={"k": 5}
-        )
-
-        # BM25检索器（用jieba对中文分词，默认的空格分词对中文无效）
-        self.bm25_retriever = BM25Retriever.from_documents(
-            self.chunks,
-            k=5,
-            preprocess_func=jieba.lcut
-        )
+        # 用 jieba 对中文分词，默认的空格分词对中文无效
+        tokenized_corpus = [jieba.lcut(chunk.page_content) for chunk in self.chunks]
+        self.bm25 = BM25Okapi(tokenized_corpus)
 
         logger.info("检索器设置完成")
-    
+
+    def vector_search(self, query: str, filters: Optional[Dict[str, Any]] = None, k: Optional[int] = None) -> List[Document]:
+        """
+        向量检索（带元数据前过滤）。
+
+        LangChain 的 FAISS 过滤实现是：先取 fetch_k 个最近邻，再按条件筛。
+        fetch_k 太小时，符合条件的文档可能根本进不了候选。这里语料只有几千块，
+        直接把 fetch_k 设为全量，等价于“先过滤、再排序”。
+        语料很大时应换成原生支持过滤检索的向量库（Milvus、Qdrant 等）。
+        """
+        k = k or self.candidate_k
+        if not filters:
+            return self.vectorstore.similarity_search(query, k=k)
+        return self.vectorstore.similarity_search(
+            query,
+            k=k,
+            filter=lambda meta: matches_filters(meta, filters),
+            fetch_k=self.vectorstore.index.ntotal,
+        )
+
+    def bm25_search(self, query: str, filters: Optional[Dict[str, Any]] = None, k: Optional[int] = None) -> List[Document]:
+        """
+        BM25 检索（带元数据前过滤）。
+
+        IDF 等统计量仍基于全量语料计算，只是把不满足条件的块排除在排序之外。
+        """
+        k = k or self.candidate_k
+        scores = self.bm25.get_scores(jieba.lcut(query))
+        candidates = [
+            i for i, chunk in enumerate(self.chunks)
+            if scores[i] > 0 and (not filters or matches_filters(chunk.metadata, filters))
+        ]
+        candidates.sort(key=lambda i: scores[i], reverse=True)
+        return [self.chunks[i] for i in candidates[:k]]
+
     def hybrid_search(self, query: str, top_k: int = 3) -> List[Document]:
-        """
-        混合检索 - 结合向量检索和BM25检索，使用RRF重排
-
-        Args:
-            query: 查询文本
-            top_k: 返回结果数量
-
-        Returns:
-            检索到的文档列表
-        """
-        # 分别获取向量检索和BM25检索结果
-        vector_docs = self.vector_retriever.invoke(query)
-        bm25_docs = self.bm25_retriever.invoke(query)
-
-        # 使用RRF重排
-        reranked_docs = self._rrf_rerank(vector_docs, bm25_docs)
-        return reranked_docs[:top_k]
+        """混合检索：兼容旧接口，内部走带排名的统一检索。"""
+        docs, _ = self.search_with_ranking(query, {}, top_k)
+        return docs
 
     def metadata_filtered_search(self, query: str, filters: Dict[str, Any], top_k: int = 5) -> List[Document]:
+        """带元数据过滤的检索：兼容旧接口。"""
+        docs, _ = self.search_with_ranking(query, filters, top_k)
+        return docs
+
+    def search_with_ranking(
+        self,
+        query: str,
+        filters: Optional[Dict[str, Any]],
+        top_k: int,
+        diverse: bool = False,
+        use_rerank: bool = True,
+    ) -> Tuple[List[Document], List[Dict[str, Any]]]:
         """
-        带元数据过滤的检索
-        
+        一次检索同时返回：
+        1. 最终入选的文档块
+        2. 完整排名表（给网页「召回与排名」展示）
+
         Args:
-            query: 查询文本
-            filters: 元数据过滤条件
-            top_k: 返回结果数量
-            
-        Returns:
-            过滤后的文档列表
+            query: 检索查询
+            filters: 元数据过滤条件（在召回阶段生效）
+            top_k: 最终入选块数
+            diverse: 为 True 时每篇食谱最多入选一个块，适合“推荐几道菜”这类列表查询
+            use_rerank: 配置了重排器时是否启用
         """
-        # 先进行混合检索，获取更多候选
-        docs = self.hybrid_search(query, top_k * 3)
-        
-        # 应用元数据过滤
-        filtered_docs = []
-        for doc in docs:
-            match = True
-            for key, value in filters.items():
-                if key in doc.metadata:
-                    if isinstance(value, list):
-                        if doc.metadata[key] not in value:
-                            match = False
-                            break
-                    else:
-                        if doc.metadata[key] != value:
-                            match = False
-                            break
-                else:
-                    match = False
-                    break
-            
-            if match:
-                filtered_docs.append(doc)
-                if len(filtered_docs) >= top_k:
-                    break
-        
-        return filtered_docs
+        filters = filters or {}
+        vector_docs = self.vector_search(query, filters)
+        bm25_docs = self.bm25_search(query, filters)
+        ranked = self._rrf_rerank(vector_docs, bm25_docs)
+
+        if use_rerank and self.reranker is not None and ranked:
+            ranked = self._apply_rerank(query, ranked)
+
+        selected: List[Document] = []
+        selected_parents = set()
+        ranking: List[Dict[str, Any]] = []
+
+        for doc in ranked:
+            meta = doc.metadata
+            parent_id = meta.get("parent_id")
+
+            if diverse and parent_id in selected_parents:
+                outcome = "同一食谱已入选"
+            elif len(selected) >= top_k:
+                outcome = "未进 Top-K"
+            else:
+                outcome = "入选"
+                selected.append(doc)
+                selected_parents.add(parent_id)
+
+            section = meta.get("三级标题") or meta.get("二级标题") or "概述"
+            ranking.append({
+                "dish": meta.get("dish_name", "未知菜品"),
+                "section": section,
+                "vector_rank": meta.get("vector_rank"),
+                "bm25_rank": meta.get("bm25_rank"),
+                "score": meta.get("rrf_score", 0.0),
+                "rerank_score": meta.get("rerank_score"),
+                "outcome": outcome,
+            })
+
+        return selected, ranking
+
+    def _apply_rerank(self, query: str, docs: List[Document]) -> List[Document]:
+        """用 Cross-Encoder 对 RRF 候选精排，分数写入副本的元数据。"""
+        scores = self.reranker.rerank(query, docs)
+        rescored = [
+            doc.model_copy(update={"metadata": {**doc.metadata, "rerank_score": float(score)}})
+            for doc, score in zip(docs, scores)
+        ]
+        rescored.sort(key=lambda d: d.metadata["rerank_score"], reverse=True)
+        return rescored
 
     def _rrf_rerank(self, vector_docs: List[Document], bm25_docs: List[Document], k: int = 60) -> List[Document]:
         """
-        使用RRF (Reciprocal Rank Fusion) 算法重排文档
+        使用 RRF 融合两路召回结果：score = Σ 1 / (k + 名次)。
 
-        Args:
-            vector_docs: 向量检索结果
-            bm25_docs: BM25检索结果
-            k: RRF参数，用于平滑排名
-
-        Returns:
-            重排后的文档列表
+        注意：不把分数写回原始 Document，避免污染被多个请求共享的检索结果。
         """
-        doc_scores = {}
-        doc_objects = {}
+        merged: Dict[str, Document] = {}
 
-        # 计算向量检索结果的RRF分数
-        for rank, doc in enumerate(vector_docs):
-            # 使用文档内容的确定性哈希作为唯一标识
-            doc_id = hashlib.md5(doc.page_content.encode('utf-8')).hexdigest()
-            doc_objects[doc_id] = doc
+        for channel, docs in (("vector_rank", vector_docs), ("bm25_rank", bm25_docs)):
+            for rank, doc in enumerate(docs, 1):
+                meta = doc.metadata
+                key = meta.get("chunk_id") or doc.page_content
+                if key not in merged:
+                    merged[key] = doc.model_copy(update={"metadata": {
+                        **meta,
+                        "rrf_score": 0.0,
+                        "vector_rank": None,
+                        "bm25_rank": None,
+                    }})
+                result = merged[key].metadata
+                if result[channel] is None:
+                    result[channel] = rank
+                    result["rrf_score"] += 1.0 / (k + rank)
 
-            # RRF公式: 1 / (k + rank)
-            rrf_score = 1.0 / (k + rank + 1)
-            doc_scores[doc_id] = doc_scores.get(doc_id, 0) + rrf_score
-
-            logger.debug(f"向量检索 - 文档{rank+1}: RRF分数 = {rrf_score:.4f}")
-
-        # 计算BM25检索结果的RRF分数
-        for rank, doc in enumerate(bm25_docs):
-            doc_id = hashlib.md5(doc.page_content.encode('utf-8')).hexdigest()
-            doc_objects[doc_id] = doc
-
-            rrf_score = 1.0 / (k + rank + 1)
-            doc_scores[doc_id] = doc_scores.get(doc_id, 0) + rrf_score
-
-            logger.debug(f"BM25检索 - 文档{rank+1}: RRF分数 = {rrf_score:.4f}")
-
-        # 按最终RRF分数排序
-        sorted_docs = sorted(doc_scores.items(), key=lambda x: x[1], reverse=True)
-
-        # 构建最终结果
-        reranked_docs = []
-        for doc_id, final_score in sorted_docs:
-            if doc_id in doc_objects:
-                doc = doc_objects[doc_id]
-                # 将RRF分数添加到文档元数据中
-                doc.metadata['rrf_score'] = final_score
-                reranked_docs.append(doc)
-                logger.debug(f"最终排序 - 文档: {doc.page_content[:50]}... 最终RRF分数: {final_score:.4f}")
-
-        logger.info(f"RRF重排完成: 向量检索{len(vector_docs)}个文档, BM25检索{len(bm25_docs)}个文档, 合并后{len(reranked_docs)}个文档")
-
+        reranked_docs = sorted(
+            merged.values(),
+            key=lambda item: item.metadata["rrf_score"],
+            reverse=True,
+        )
+        logger.info(
+            "RRF重排完成: 向量检索%s个文档, BM25检索%s个文档, 合并后%s个文档",
+            len(vector_docs),
+            len(bm25_docs),
+            len(reranked_docs),
+        )
         return reranked_docs

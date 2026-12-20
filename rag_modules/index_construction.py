@@ -2,8 +2,10 @@
 索引构建模块
 """
 
+import hashlib
+import json
 import logging
-from typing import List
+from typing import List, Optional
 from pathlib import Path
 
 from langchain_huggingface import HuggingFaceEmbeddings
@@ -11,6 +13,9 @@ from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
 
 logger = logging.getLogger(__name__)
+
+MANIFEST_FILE = "manifest.json"
+
 
 class IndexConstructionModule:
     """索引构建模块 - 负责向量化和索引构建"""
@@ -40,7 +45,19 @@ class IndexConstructionModule:
         )
         
         logger.info("嵌入模型初始化完成")
-    
+
+    def compute_fingerprint(self, chunks: List[Document]) -> str:
+        """
+        计算索引指纹：嵌入模型名 + 每个块的ID和正文。
+
+        数据、分块策略或嵌入模型任何一项变化，指纹都会变，缓存的索引随之失效。
+        """
+        digest = hashlib.md5(self.model_name.encode("utf-8"))
+        for chunk in chunks:
+            digest.update(chunk.metadata.get("chunk_id", "").encode("utf-8"))
+            digest.update(chunk.page_content.encode("utf-8"))
+        return digest.hexdigest()
+
     def build_vector_index(self, chunks: List[Document]) -> FAISS:
         """
         构建向量索引
@@ -56,10 +73,11 @@ class IndexConstructionModule:
         if not chunks:
             raise ValueError("文档块列表不能为空")
         
-        # 构建FAISS向量存储
+        # 构建FAISS向量存储，用 chunk_id 作为文档ID，便于之后按ID增删
         self.vectorstore = FAISS.from_documents(
             documents=chunks,
-            embedding=self.embeddings
+            embedding=self.embeddings,
+            ids=[chunk.metadata["chunk_id"] for chunk in chunks],
         )
         
         logger.info(f"向量索引构建完成，包含 {len(chunks)} 个向量")
@@ -79,34 +97,65 @@ class IndexConstructionModule:
         self.vectorstore.add_documents(new_chunks)
         logger.info("新文档添加完成")
 
-    def save_index(self):
+    def save_index(self, fingerprint: Optional[str] = None):
         """
-        保存向量索引到配置的路径
+        保存向量索引到配置的路径，并写入 manifest 记录索引来源
+
+        Args:
+            fingerprint: compute_fingerprint 的结果
         """
         if not self.vectorstore:
             raise ValueError("请先构建向量索引")
 
         # 确保保存目录存在
-        Path(self.index_save_path).mkdir(parents=True, exist_ok=True)
+        save_dir = Path(self.index_save_path)
+        save_dir.mkdir(parents=True, exist_ok=True)
 
         self.vectorstore.save_local(self.index_save_path)
+        manifest = {
+            "embedding_model": self.model_name,
+            "fingerprint": fingerprint,
+            "num_vectors": self.vectorstore.index.ntotal,
+        }
+        (save_dir / MANIFEST_FILE).write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         logger.info(f"向量索引已保存到: {self.index_save_path}")
     
-    def load_index(self):
+    def load_index(self, expected_fingerprint: Optional[str] = None):
         """
         从配置的路径加载向量索引
 
+        Args:
+            expected_fingerprint: 期望的索引指纹；与 manifest 不一致时视为缓存失效
+
         Returns:
-            加载的向量存储对象，如果加载失败返回None
+            加载的向量存储对象，如果不存在、已失效或加载失败返回None
         """
         if not self.embeddings:
             self.setup_embeddings()
 
-        if not Path(self.index_save_path).exists():
+        save_dir = Path(self.index_save_path)
+        if not save_dir.exists():
             logger.info(f"索引路径不存在: {self.index_save_path}，将构建新索引")
             return None
 
+        if expected_fingerprint is not None:
+            manifest_path = save_dir / MANIFEST_FILE
+            if not manifest_path.exists():
+                logger.info("索引缺少 manifest，无法确认是否过期，将重建索引")
+                return None
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if manifest.get("embedding_model") != self.model_name:
+                logger.info(f"嵌入模型已变更（{manifest.get('embedding_model')} → {self.model_name}），将重建索引")
+                return None
+            if manifest.get("fingerprint") != expected_fingerprint:
+                logger.info("数据或分块结果已变更，将重建索引")
+                return None
+
         try:
+            # FAISS 的 docstore 用 pickle 保存，pickle 反序列化可以执行任意代码，
+            # 所以只能加载自己生成的索引文件，不要加载来路不明的文件
             self.vectorstore = FAISS.load_local(
                 self.index_save_path,
                 self.embeddings,

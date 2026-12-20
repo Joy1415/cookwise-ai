@@ -81,40 +81,33 @@ class RecipeRAGSystem:
         """构建知识库"""
         print("\n正在构建知识库...")
 
-        # 1. 尝试加载已保存的索引
-        vectorstore = self.index_module.load_index()
+        # 1. 加载文档并分块（很快；BM25 和父文档回溯本来就需要它们）
+        print("加载食谱文档...")
+        self.data_module.load_documents()
+        print("进行文本分块...")
+        chunks = self.data_module.chunk_documents()
+
+        # 2. 只有指纹一致时才复用缓存的向量索引（向量化是最慢的一步）
+        fingerprint = self.index_module.compute_fingerprint(chunks)
+        vectorstore = self.index_module.load_index(fingerprint)
 
         if vectorstore is not None:
             print("✅ 成功加载已保存的向量索引！")
-            # 仍需要加载文档和分块用于检索模块
-            print("加载食谱文档...")
-            self.data_module.load_documents()
-            print("进行文本分块...")
-            chunks = self.data_module.chunk_documents()
         else:
-            print("未找到已保存的索引，开始构建新索引...")
-
-            # 2. 加载文档
-            print("加载食谱文档...")
-            self.data_module.load_documents()
-
-            # 3. 文本分块
-            print("进行文本分块...")
-            chunks = self.data_module.chunk_documents()
-
-            # 4. 构建向量索引
-            print("构建向量索引...")
+            print("未找到可用的索引缓存，开始构建新索引...")
             vectorstore = self.index_module.build_vector_index(chunks)
-
-            # 5. 保存索引
             print("保存向量索引...")
-            self.index_module.save_index()
+            self.index_module.save_index(fingerprint)
 
-        # 6. 初始化检索优化模块
+        # 3. 初始化检索优化模块
         print("初始化检索优化...")
-        self.retrieval_module = RetrievalOptimizationModule(vectorstore, chunks)
+        self.retrieval_module = RetrievalOptimizationModule(
+            vectorstore,
+            chunks,
+            candidate_k=self.config.candidate_k,
+        )
 
-        # 7. 显示统计信息
+        # 4. 显示统计信息
         stats = self.data_module.get_statistics()
         print(f"\n📊 知识库统计:")
         print(f"   文档总数: {stats['total_documents']}")
@@ -124,13 +117,14 @@ class RecipeRAGSystem:
 
         print("✅ 知识库构建完成！")
     
-    def ask_question(self, question: str, stream: bool = False):
+    def ask_question(self, question: str, stream: bool = False, return_sources: bool = False):
         """
         回答用户问题
 
         Args:
             question: 用户问题
             stream: 是否使用流式输出
+            return_sources: 是否返回源文档
 
         Returns:
             生成的回答或生成器
@@ -164,11 +158,29 @@ class RecipeRAGSystem:
         print("🔍 检索相关文档...")
         filters = self._extract_filters_from_query(effective_query)
         filters.update(intent["filters"])
+
+        # 查询分析快照：后面给网页「检索详情」用，先只放分析阶段信息
+        analysis = {
+            "question": question,
+            "corrected_query": effective_query,
+            "rewritten_query": rewritten_query,
+            "route": route_type,
+            "filters": filters,
+        }
+
         if filters:
             print(f"应用过滤条件: {filters}")
-            relevant_chunks = self.retrieval_module.metadata_filtered_search(rewritten_query, filters, top_k=self.config.top_k)
-        else:
-            relevant_chunks = self.retrieval_module.hybrid_search(rewritten_query, top_k=self.config.top_k)
+
+        # 统一走带排名的检索，便于网页展示向量/BM25/RRF 过程
+        # 列表查询要的是“多道不同的菜”，所以放宽数量并按食谱去重
+        is_list = route_type == 'list'
+        relevant_chunks, ranking = self.retrieval_module.search_with_ranking(
+            rewritten_query,
+            filters,
+            self.config.list_top_k if is_list else self.config.top_k,
+            diverse=is_list,
+        )
+        analysis["ranking"] = ranking
 
         # 显示检索到的子块信息
         if relevant_chunks:
@@ -191,7 +203,10 @@ class RecipeRAGSystem:
 
         # 4. 检查是否找到相关内容
         if not relevant_chunks:
-            return "抱歉，没有找到相关的食谱信息。请尝试其他菜品名称或关键词。"
+            answer = "抱歉，没有找到相关的食谱信息。请尝试其他菜品名称或关键词。"
+            if return_sources:
+                return answer, [], analysis
+            return answer
 
         # 5. 根据路由类型选择回答方式
         if route_type == 'list':
@@ -208,7 +223,7 @@ class RecipeRAGSystem:
             if doc_names:
                 print(f"找到文档: {', '.join(doc_names)}")
 
-            return self.generation_module.generate_list_answer(question, relevant_docs)
+            answer = self.generation_module.generate_list_answer(question, relevant_docs)
         else:
             # 详细查询：获取完整文档并生成详细回答
             print("获取完整文档...")
@@ -231,15 +246,29 @@ class RecipeRAGSystem:
             if route_type == "detail":
                 # 详细查询使用分步指导模式
                 if stream:
-                    return self.generation_module.generate_step_by_step_answer_stream(question, relevant_docs)
+                    answer = self.generation_module.generate_step_by_step_answer_stream(question, relevant_docs)
                 else:
-                    return self.generation_module.generate_step_by_step_answer(question, relevant_docs)
+                    answer = self.generation_module.generate_step_by_step_answer(question, relevant_docs)
             else:
                 # 一般查询使用基础回答模式
                 if stream:
-                    return self.generation_module.generate_basic_answer_stream(question, relevant_docs)
+                    answer = self.generation_module.generate_basic_answer_stream(question, relevant_docs)
                 else:
-                    return self.generation_module.generate_basic_answer(question, relevant_docs)
+                    answer = self.generation_module.generate_basic_answer(question, relevant_docs)
+
+        # return_sources=True 时返回三样东西：回答、参考食谱、查询分析
+        if return_sources:
+            sources = []
+            for doc in relevant_docs:
+                sources.append({
+                    "dish_name": doc.metadata.get("dish_name", "未知菜品"),
+                    "category": doc.metadata.get("category", "未知"),
+                    "difficulty": doc.metadata.get("difficulty", "未知"),
+                    "preview": doc.page_content[:150].strip(),
+                })
+            return answer, sources, analysis
+
+        return answer
 
     def _extract_filters_from_query(self, query: str) -> dict:
         """

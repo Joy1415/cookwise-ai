@@ -22,10 +22,16 @@ class RAGConfig:
 
     # 检索配置
     top_k: int = 3
+    # 列表/推荐类查询返回的菜品数（按食谱去重）
+    list_top_k: int = 5
+    # 每一路（向量 / BM25）召回的候选块数
+    candidate_k: int = 20
 
     # 生成配置
     temperature: float = 0.1
     max_tokens: int = 2048
+    # 传给 LLM 的食谱上下文最大字符数
+    max_context_length: int = 4000
 
     @classmethod
     def from_dict(cls, config_dict: Dict[str, Any]) -> 'RAGConfig':
