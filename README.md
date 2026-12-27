@@ -61,8 +61,7 @@ cookwise-ai/
 ├── config.py                     # 配置
 ├── pyproject.toml / uv.lock      # 依赖声明与锁文件（uv 管理），以及 Ruff、mypy、pytest 配置
 ├── .pre-commit-config.yaml       # 提交前自动检查
-├── Dockerfile / docker-compose.yml
-└── requirements.txt              # Docker 构建暂用
+└── Dockerfile / docker-compose.yml
 ```
 
 ## 快速开始
@@ -111,11 +110,16 @@ uv run uvicorn api:app --port 8000   # FastAPI：http://localhost:8000 是网页
 
 ### Docker
 
+先完成上面第 2、3 步（`.env` 和 `data/cook/`），然后：
+
 ```bash
-docker compose up --build   # API: http://localhost:8000，Streamlit: http://localhost:8501
+docker compose up --build -d   # API: http://localhost:8000，Streamlit: http://localhost:8501
+docker compose ps              # 两个服务都显示 (healthy) 即可使用
 ```
 
-数据、模型、索引以 volume 挂载，不打进镜像。（Dockerfile 尚未在本机实际构建验证。）
+- 镜像里用 uv 按 `uv.lock` 安装依赖（CPU 版 torch），以非 root 用户 `app` 运行，两个服务都有健康检查。
+- 数据、模型、索引以 volume 挂载，不打进镜像；HuggingFace 模型缓存在 `hf-cache` 卷里，只在第一次启动时下载。
+- Windows 上如果报 8501 端口不可用（被系统保留），换一个宿主机端口：PowerShell 里先 `$env:STREAMLIT_PORT="8601"` 再启动，然后访问 http://localhost:8601。
 
 ## API
 

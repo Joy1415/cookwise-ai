@@ -8,7 +8,7 @@ x-common: &common
     - ./data:/app/data:ro
     - ./models:/app/models
     - ./vector_index:/app/vector_index
-    - hf-cache:/root/.cache/huggingface
+    - hf-cache:/home/app/.cache/huggingface
 
 services:
   api:
@@ -21,9 +21,17 @@ services:
     <<: *common
     command: ["streamlit", "run", "app.py", "--server.address", "0.0.0.0", "--server.port", "8501", "--server.headless", "true"]
     ports:
-      - "8501:8501"
+      # Windows 可能把 8501 划进保留端口（netsh interface ipv4 show excludedportrange protocol=tcp），
+      # 这时设 STREAMLIT_PORT 换一个宿主机端口
+      - "${STREAMLIT_PORT:-8501}:8501"
     depends_on:
       - api
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 3
 
 volumes:
   hf-cache:
