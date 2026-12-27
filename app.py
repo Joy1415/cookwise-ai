@@ -6,8 +6,11 @@ import logging
 
 import streamlit as st
 
+from config import DEFAULT_CONFIG
 from main import RecipeRAGSystem
+from rag_modules.observability import setup_logging
 
+setup_logging(DEFAULT_CONFIG.log_level)
 logger = logging.getLogger(__name__)
 
 st.set_page_config(

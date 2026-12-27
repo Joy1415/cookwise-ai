@@ -65,6 +65,9 @@ class RAGConfig(BaseSettings):
     # 传给 LLM 的食谱上下文最大字符数
     max_context_length: int = 4000
 
+    # 日志级别：DEBUG / INFO / WARNING / ERROR
+    log_level: str = "INFO"
+
     @classmethod
     def from_dict(cls, config_dict: dict[str, Any]) -> "RAGConfig":
         """从字典创建配置对象"""

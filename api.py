@@ -13,18 +13,25 @@ CookWise AI - FastAPI 后端
 
 import json
 import logging
-from collections.abc import Iterator
+import re
+import uuid
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
+
+from config import DEFAULT_CONFIG
+from rag_modules.observability import log_event, request_id_var, setup_logging
 
 logger = logging.getLogger(__name__)
 
 WEB_INDEX = Path(__file__).resolve().parent / "web" / "index.html"
+# 客户端传来的请求 ID 会原样写进日志，只接受短的安全字符，其余情况重新生成
+REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
 class Message(BaseModel):
@@ -79,8 +86,33 @@ def create_app(rag=None) -> FastAPI:
     app = FastAPI(title="CookWise AI", version="1.1.0", lifespan=lifespan)
     app.state.rag = rag
 
+    @app.middleware("http")
+    async def add_request_id(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        incoming = request.headers.get("X-Request-ID", "")
+        request_id = incoming if REQUEST_ID_PATTERN.fullmatch(incoming) else uuid.uuid4().hex[:12]
+        token = request_id_var.set(request_id)
+        try:
+            response = await call_next(request)
+        finally:
+            request_id_var.reset(token)
+        response.headers["X-Request-ID"] = request_id
+        return response
+
     def _history(req: AskRequest) -> list[dict[str, str]]:
         return [m.model_dump() for m in req.history]
+
+    def _log_ask(req: AskRequest, analysis: dict, sources: list[dict]) -> None:
+        log_event(
+            logger,
+            "ask",
+            route=analysis["route"],
+            degraded=analysis["degraded"],
+            reranked=analysis["reranked"],
+            dishes=[s["dish_name"] for s in sources],
+            question_chars=len(req.question),
+            history_len=len(req.history),
+            **analysis["stats"].to_dict(),
+        )
 
     @app.get("/health")
     def health():
@@ -97,6 +129,7 @@ def create_app(rag=None) -> FastAPI:
         except Exception as exc:
             logger.exception("问答失败")
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+        _log_ask(req, analysis, sources)
         return {
             "answer": answer,
             **_public_analysis(analysis, sources),
@@ -118,6 +151,7 @@ def create_app(rag=None) -> FastAPI:
                     parts.append(text)
                     yield _sse("token", {"text": text})
 
+                _log_ask(req, analysis, sources)
                 yield _sse("done", {"answer": "".join(parts), "stats": analysis["stats"].to_dict()})
             except Exception as exc:
                 logger.exception("流式问答失败")
@@ -137,4 +171,5 @@ def create_app(rag=None) -> FastAPI:
     return app
 
 
+setup_logging(DEFAULT_CONFIG.log_level)
 app = create_app()

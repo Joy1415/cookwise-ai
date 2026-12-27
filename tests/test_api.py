@@ -76,5 +76,42 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(self.client.post("/ask", json={"question": ""}).status_code, 422)
 
 
+def find_ask_event(output: list[str]) -> dict:
+    lines = [line.split(":", 2)[2] for line in output if '"event": "ask"' in line]
+    return json.loads(lines[0])
+
+
+class TestRequestId(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(create_app(FakeRAG()))
+
+    def test_generates_request_id(self):
+        resp = self.client.get("/health")
+        self.assertEqual(len(resp.headers["X-Request-ID"]), 12)
+
+    def test_echoes_client_request_id(self):
+        resp = self.client.get("/health", headers={"X-Request-ID": "abc123"})
+        self.assertEqual(resp.headers["X-Request-ID"], "abc123")
+
+    def test_replaces_invalid_request_id(self):
+        resp = self.client.get("/health", headers={"X-Request-ID": "a b" * 50})
+        self.assertEqual(len(resp.headers["X-Request-ID"]), 12)
+
+    def test_ask_writes_json_event(self):
+        with self.assertLogs("api", level="INFO") as cm:
+            resp = self.client.post("/ask", json={"question": "红烧肉怎么做"})
+        event = find_ask_event(cm.output)
+        self.assertEqual(event["request_id"], resp.headers["X-Request-ID"])
+        self.assertEqual(event["route"], "detail")
+        self.assertEqual(event["dishes"], ["红烧肉"])
+        self.assertIn("total_seconds", event)
+
+    def test_stream_event_keeps_request_id(self):
+        with self.assertLogs("api", level="INFO") as cm:
+            resp = self.client.post("/ask/stream", json={"question": "红烧肉怎么做"})
+        event = find_ask_event(cm.output)
+        self.assertEqual(event["request_id"], resp.headers["X-Request-ID"])
+
+
 if __name__ == "__main__":
     unittest.main()

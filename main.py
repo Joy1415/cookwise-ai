@@ -18,9 +18,8 @@ from rag_modules import (
     RequestStats,
     RetrievalOptimizationModule,
 )
+from rag_modules.observability import setup_logging
 
-# 配置日志
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 NO_RESULT_ANSWER = "抱歉，没有找到相关的食谱信息。请尝试其他菜品名称或关键词。"
@@ -52,20 +51,20 @@ class RecipeRAGSystem:
 
     def initialize_system(self):
         """初始化所有模块"""
-        print("🚀 正在初始化RAG系统...")
+        logger.info("正在初始化 RAG 系统")
 
         # 1. 初始化数据准备模块
-        print("初始化数据准备模块...")
+        logger.info("初始化数据准备模块")
         self.data_module = DataPreparationModule(self.config.data_path)
 
         # 2. 初始化索引构建模块
-        print("初始化索引构建模块...")
+        logger.info("初始化索引构建模块")
         self.index_module = IndexConstructionModule(
             model_name=self.config.embedding_model, index_save_path=self.config.index_save_path
         )
 
         # 3. 初始化生成集成模块
-        print("🤖 初始化生成集成模块...")
+        logger.info("初始化生成集成模块")
         self.generation_module = GenerationIntegrationModule(
             model_name=self.config.llm_model,
             temperature=self.config.temperature,
@@ -77,7 +76,7 @@ class RecipeRAGSystem:
             max_retries=self.config.llm_max_retries,
         )
 
-        print("✅ 系统初始化完成！")
+        logger.info("系统初始化完成")
 
     def _load_reranker(self):
         """加载重排模型；失败时（如无法下载模型）降级为不重排，不影响主流程"""
@@ -98,12 +97,12 @@ class RecipeRAGSystem:
         """构建知识库"""
         if self.data_module is None or self.index_module is None:
             raise RuntimeError("请先调用 initialize_system()")
-        print("\n正在构建知识库...")
+        logger.info("正在构建知识库")
 
         # 1. 加载文档并分块（很快；BM25 和父文档回溯本来就需要它们）
-        print("加载食谱文档...")
+        logger.info("加载食谱文档")
         self.data_module.load_documents()
-        print("进行文本分块...")
+        logger.info("进行文本分块")
         chunks = self.data_module.chunk_documents()
 
         # 2. 只有指纹一致时才复用缓存的向量索引（向量化是最慢的一步）
@@ -111,15 +110,15 @@ class RecipeRAGSystem:
         vectorstore = self.index_module.load_index(fingerprint)
 
         if vectorstore is not None:
-            print("✅ 成功加载已保存的向量索引！")
+            logger.info("成功加载已保存的向量索引")
         else:
-            print("未找到可用的索引缓存，开始构建新索引...")
+            logger.info("未找到可用的索引缓存，开始构建新索引")
             vectorstore = self.index_module.build_vector_index(chunks)
-            print("保存向量索引...")
+            logger.info("保存向量索引")
             self.index_module.save_index(fingerprint)
 
         # 3. 初始化检索优化模块
-        print("初始化检索优化...")
+        logger.info("初始化检索优化")
         self.retrieval_module = RetrievalOptimizationModule(
             vectorstore,
             chunks,
@@ -130,14 +129,15 @@ class RecipeRAGSystem:
 
         # 4. 显示统计信息
         stats = self.data_module.get_statistics()
-        print("\n📊 知识库统计:")
-        print(f"   文档总数: {stats['total_documents']}")
-        print(f"   文本块数: {stats['total_chunks']}")
-        print(f"   菜品分类: {list(stats['categories'].keys())}")
-        print(f"   难度分布: {stats['difficulties']}")
-        print(f"   重排模型: {self.config.rerank_model if self.retrieval_module.reranker else '未启用'}")
-
-        print("✅ 知识库构建完成！")
+        logger.info(
+            "知识库统计: 文档 %d 个, 文本块 %d 个, 分类 %s, 难度分布 %s, 重排模型 %s",
+            stats["total_documents"],
+            stats["total_chunks"],
+            list(stats["categories"].keys()),
+            stats["difficulties"],
+            self.config.rerank_model if self.retrieval_module.reranker else "未启用",
+        )
+        logger.info("知识库构建完成")
 
     def ask_question(
         self,
@@ -163,7 +163,7 @@ class RecipeRAGSystem:
         if self.data_module is None or self.retrieval_module is None or self.generation_module is None:
             raise ValueError("请先构建知识库")
 
-        print(f"\n❓ 用户问题: {question}")
+        logger.info("用户问题: %s", question[:100])
         stats = RequestStats()
 
         # 1. 联合查询分析：追问补全 + 错别字纠错 + 路由 + 检索查询改写 + 过滤条件（单次 LLM 调用）
@@ -177,20 +177,20 @@ class RecipeRAGSystem:
         route_type = intent["route"]
         effective_query = intent["standalone_query"]
         search_query = intent["search_query"]
-        print(f"🎯 查询类型: {route_type}")
+        logger.info("查询类型: %s", route_type)
         if effective_query != question:
-            print(f"✏️ 问题补全/纠错: '{question}' → '{effective_query}'")
+            logger.debug("问题补全/纠错: %r -> %r", question, effective_query)
         if search_query != effective_query:
-            print(f"📝 检索查询改写: '{search_query}'")
+            logger.debug("检索查询改写: %r", search_query)
 
         # 2. 过滤条件：规则提取与 LLM 结构化提取合并，LLM 优先
         filters = self._extract_filters_from_query(effective_query)
         filters.update(intent["filters"])
         if filters:
-            print(f"应用过滤条件: {filters}")
+            logger.debug("应用过滤条件: %s", filters)
 
         # 3. 检索。列表查询要的是“多道不同的菜”，所以放宽数量并按食谱去重
-        print("🔍 检索相关文档...")
+        logger.info("检索相关文档")
         is_list = route_type == "list"
         with stats.track("检索"):
             relevant_chunks, ranking = self.retrieval_module.search_with_ranking(
@@ -213,12 +213,12 @@ class RecipeRAGSystem:
         }
 
         if not relevant_chunks:
-            print("未找到相关文档块")
+            logger.info("未找到相关文档块")
             return (NO_RESULT_ANSWER, [], analysis) if return_sources else NO_RESULT_ANSWER
 
         # 4. 子块回溯父文档（完整食谱）
         relevant_docs = self.data_module.get_parent_documents(relevant_chunks)
-        print(f"找到文档: {', '.join(doc.metadata.get('dish_name', '未知菜品') for doc in relevant_docs)}")
+        logger.info("找到文档: %s", ", ".join(doc.metadata.get("dish_name", "未知菜品") for doc in relevant_docs))
 
         # 5. 根据路由类型选择回答方式
         if is_list:
@@ -226,7 +226,7 @@ class RecipeRAGSystem:
             answer: str | Iterator[str] = self.generation_module.generate_list_answer(effective_query, relevant_docs)
         else:
             mode = "step_by_step" if route_type == "detail" else "basic"
-            print("✍️ 生成回答...")
+            logger.info("生成回答")
             if stream:
                 answer = self.generation_module.stream_answer(effective_query, relevant_docs, mode, stats)
             else:
@@ -317,6 +317,7 @@ class RecipeRAGSystem:
 
 def main():
     """主函数"""
+    setup_logging(DEFAULT_CONFIG.log_level)
     try:
         rag_system = RecipeRAGSystem()
         rag_system.run_interactive()
