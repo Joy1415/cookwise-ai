@@ -1,42 +1,71 @@
 # CookWise AI（知味 AI）
 
-基于检索增强生成（RAG）的智能食谱问答与烹饪助手，支持混合检索、联合查询分析、元数据过滤及流式回答。
+基于检索增强生成（RAG）的智能食谱问答与烹饪助手：混合检索 + Cross-Encoder 重排 + 单次 LLM 联合查询分析 + 多轮对话，提供命令行、Streamlit、FastAPI（SSE 流式）三种入口，并配有检索评测与单元测试。
+
+![检索详情面板](docs/images/retrieval_details.png)
 
 ## 功能特性
 
-- **Markdown 结构感知分块**：按标题层级切分食谱文档，采用子块检索与父文档回溯策略保证上下文完整。
-- **混合检索与 RRF 融合**：结合 FAISS 向量检索与 BM25（`jieba` 中文分词）关键词检索，通过 RRF 算法融合排序。
-- **单次 LLM 联合查询分析**：在一次模型调用中完成意图路由、同音错别字纠正与结构化过滤条件提取，并在解析异常时自动降级。
-- **双模式交互**：支持命令行交互（`main.py`）和 Streamlit Web 界面（`app.py`），支持流式输出。
+- **Markdown 结构感知分块 + 父子文档**：按 `#/##/###` 标题切分食谱，用小块检索、回溯完整食谱交给 LLM。
+- **混合检索 + RRF 融合**：FAISS 向量检索（`bge-small-zh-v1.5`）与 BM25（`jieba` 分词 + 停用词）两路召回，按名次做 RRF 融合。
+- **Cross-Encoder 重排**：`bge-reranker-base` 对 RRF 前几名精排，候选数由评测数据确定。
+- **元数据前过滤**：分类/难度条件在召回阶段生效，而不是召回后再筛。
+- **单次 LLM 联合查询分析**：一次调用完成追问补全、错别字纠正、意图路由、检索查询改写和过滤条件提取（JSON mode + Pydantic 校验），失败时自动降级。
+- **多轮对话**：结合对话历史补全“那没有冰糖呢”这类追问。
+- **可观测性**：每次问答记录各阶段耗时与 token，网页上可展开查看完整检索过程。
+- **索引缓存与失效**：向量索引带指纹 manifest，数据、分块或嵌入模型变化时自动重建。
+- **检索评测**：48 条标注问题，对比向量 / BM25 / 混合 / 混合 + 重排四种方案。
+
+## 架构
+
+```mermaid
+flowchart LR
+    MD["data/cook/*.md"] --> Prep["加载 + 元数据 + 按标题分块"]
+    Prep --> Emb["bge-small-zh 向量化"] --> FAISS[FAISS]
+    Prep --> BM25["BM25 + jieba + 停用词"]
+    Q["问题 + 对话历史"] --> Analyze["LLM 联合分析<br/>补全/纠错/路由/改写/过滤"]
+    Analyze --> FAISS
+    Analyze --> BM25
+    FAISS --> RRF[RRF 融合]
+    BM25 --> RRF
+    RRF --> Rerank["Cross-Encoder 重排"]
+    Rerank --> TopK["Top-K（列表查询按食谱去重）"]
+    TopK --> Parent[回溯完整食谱]
+    Parent --> LLM["DeepSeek 生成（流式）"]
+```
+
+一次问答的 LLM 调用：查询分析 1 次 + 生成回答 1 次（列表推荐类问题不调用生成）。
 
 ## 目录结构
 
 ```text
 cookwise-ai/
-├── rag_modules/                  # RAG 核心模块
-│   ├── __init__.py
-│   ├── data_preparation.py       # 数据加载、元数据增强与 Markdown 分块
-│   ├── index_construction.py     # 向量嵌入与 FAISS 索引构建
-│   ├── retrieval_optimization.py # FAISS + BM25 混合检索与 RRF 重排
-│   └── generation_integration.py # DeepSeek 集成、查询分析与流式生成
-├── data/                         # 本地食谱知识库（默认由 .gitignore 忽略）
-│   └── cook/
-├── vector_index/                 # 向量索引缓存（首次运行自动生成）
-├── tests/                        # 单元测试
-├── notebooks/                    # 原理拆解脚本（逐步打印中间结果）
-├── main.py                       # 命令行入口
-├── app.py                        # Streamlit Web 入口
-├── config.py                     # 项目配置管理
-├── .env.example                  # 环境变量示例
-├── .gitignore                    # Git 忽略规则
-├── requirements.txt              # Python 依赖列表
-├── README.md                     # 项目说明
-└── LICENSE                       # 开源许可说明
+├── rag_modules/
+│   ├── data_preparation.py       # 数据加载、元数据增强、Markdown 分块、父文档回溯
+│   ├── index_construction.py     # 向量化、FAISS 索引、指纹 manifest
+│   ├── retrieval_optimization.py # 向量/BM25 前过滤检索、RRF 融合、重排接入
+│   ├── reranker.py               # Cross-Encoder 重排
+│   └── generation_integration.py # 联合查询分析、prompt、流式生成、耗时/token 统计
+├── eval/
+│   ├── retrieval_eval.jsonl      # 检索标注集
+│   ├── run_eval.py               # 评测脚本（Recall@k / HitRate@k / MRR）
+│   ├── results.md                # 评测结果
+│   └── rerank_sweep.md           # 重排候选数与耗时的权衡
+├── notebooks/rag_walkthrough.py  # 原理拆解：逐步打印分块、向量、BM25、RRF、过滤的中间结果
+├── scripts/download_models.py    # 从 ModelScope 下载模型（HuggingFace 访问慢时使用）
+├── tests/                        # 单元测试（不需要 API Key 和模型）
+├── web/index.html                # 调用 SSE 接口的极简前端
+├── main.py                       # RAG 主流程 + 命令行入口
+├── app.py                        # Streamlit 入口
+├── api.py                        # FastAPI 入口
+├── config.py                     # 配置
+├── Dockerfile / docker-compose.yml
+└── requirements.txt
 ```
 
 ## 快速开始
 
-### 1. 创建虚拟环境并安装依赖
+### 1. 安装依赖
 
 ```powershell
 python -m venv .venv
@@ -44,41 +73,106 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-### 2. 配置环境变量
-
-复制 `.env.example` 为 `.env`，并填入你的 DeepSeek API Key：
+### 2. 配置 API Key
 
 ```powershell
-Copy-Item .env.example .env
+Copy-Item .env.example .env   # 然后填入 DEEPSEEK_API_KEY
 ```
 
-```dotenv
-DEEPSEEK_API_KEY=your_deepseek_api_key
-```
+DeepSeek 兼容 OpenAI 协议，代码里直接用 `ChatOpenAI`，只把 `base_url` 换成 `https://api.deepseek.com`。
 
-### 3. 准备食谱数据
+### 3. 准备数据
 
-将 Markdown 格式的食谱数据放置于 `data/cook/` 目录下（默认按菜品分类子目录组织，参考 [HowToCook](https://github.com/Anduin2017/HowToCook) 数据结构）。
+把 [HowToCook](https://github.com/Anduin2017/HowToCook) 的 `dishes/` 目录放到 `data/cook/` 下（即 `data/cook/dishes/<分类>/...md`）。`template/` 示例目录会被自动跳过。
 
-### 4. 启动应用
+### 4. 下载模型（可选）
 
-命令行交互模式：
+嵌入模型和重排模型首次运行时会从 HuggingFace 自动下载。网络慢或被限速时，先从 ModelScope 下载到 `models/`，程序会优先使用本地模型：
 
 ```powershell
-python main.py
+python scripts/download_models.py
 ```
 
-Streamlit Web 界面：
+重排模型加载失败时系统会自动跳过重排，不影响使用；也可以在 `config.py` 设置 `use_rerank=False`。
+
+### 5. 启动
 
 ```powershell
-python -m streamlit run app.py
+python main.py                       # 命令行（支持多轮追问，输入“清空”开始新对话）
+python -m streamlit run app.py       # Streamlit 界面（含检索详情面板）
+uvicorn api:app --port 8000          # FastAPI：http://localhost:8000 是网页前端，/docs 是接口文档
 ```
+
+首次运行会构建向量索引并保存到 `vector_index/`，之后只要数据和模型没变就直接加载。
+
+### Docker
+
+```bash
+docker compose up --build   # API: http://localhost:8000，Streamlit: http://localhost:8501
+```
+
+数据、模型、索引以 volume 挂载，不打进镜像。（Dockerfile 尚未在本机实际构建验证。）
+
+## API
+
+| 接口 | 说明 |
+|---|---|
+| `GET /health` | 健康检查 |
+| `POST /ask` | 一次性返回回答、参考食谱、检索排名和耗时统计 |
+| `POST /ask/stream` | SSE 流式：先推送 `analysis`（检索结果），再逐段推送 `token`，最后 `done` |
+
+请求体：`{"question": "没有冰糖怎么办", "history": [{"role": "user", "content": "红烧肉怎么做"}, ...]}`
+
+## 检索评测
+
+```powershell
+python eval/run_eval.py               # 四种方案对比，结果写入 eval/results.md
+python eval/run_eval.py --sweep       # 扫描重排候选数，结果写入 eval/rerank_sweep.md
+```
+
+只评测检索环节，不调用 LLM。评测粒度为菜品。48 条标注问题，分为精确菜名、同义别名、按食材、口语描述四类。
+
+| 方案 | HitRate@1 | HitRate@3 | Recall@3 | MRR | 平均耗时 |
+|---|---|---|---|---|---|
+| 仅向量 | 0.792 | 0.958 | 0.780 | 0.872 | 14 ms |
+| 仅 BM25 | 0.688 | 0.792 | 0.630 | 0.744 | 2 ms |
+| 混合 (RRF) | 0.833 | 0.917 | 0.726 | 0.874 | 13 ms |
+| 混合 + 重排（默认） | **0.854** | **0.958** | 0.773 | **0.903** | 1019 ms |
+
+从评测中得到的结论：
+
+1. **混合检索不一定比单路好**。最初的混合检索 HitRate@3（0.896）反而低于纯向量（0.958）。原因是 BM25 在同义词问题上几乎失效（“马铃薯”匹配不到“土豆”），而且“怎么”“做”这类虚词会让无关食谱拿高分。
+2. **加停用词**后混合检索 HitRate@3 提升到 0.917，那篇靠虚词得分的无关食谱不再出现。
+3. **重排**把同义别名类问题的 HitRate@3 从 0.73 拉回 0.91，HitRate@1 和 MRR 都是四种方案里最高的，代价是 CPU 上每次约 1 秒。
+4. **重排候选数不是越多越好**（见 [eval/rerank_sweep.md](eval/rerank_sweep.md)）：重排 30 个候选耗时 3.6 秒，效果并不比 5 个更好，所以默认取 5。把输入截断到 256 token 后，30 个候选的耗时从 5.7 秒降到 3.6 秒。
+
+标注集只有 48 条，一条问题的差异就是 0.02，结论仅供参考；扩充标注集是继续优化的前提。
+
+## 设计取舍
+
+- **为什么用父子文档**：嵌入模型对长文本的表示会被“平均化”，按标题切成小块后语义更集中、检索更准；但小块缺上下文，所以检索用子块、生成用整篇食谱。
+- **为什么 RRF 用名次不用分数**：向量相似度在 0～1 之间，BM25 分数没有上限，量纲不同无法直接相加；RRF 只看名次，`k=60` 用来削弱第一名的绝对优势。
+- **为什么前过滤**：后过滤是先取 Top-N 再筛，条件越严格剩得越少。在 `notebooks/rag_walkthrough.py` 的例子里，“简单的水产”后过滤剩 0 个，前过滤能拿到 5 个。LangChain 的 FAISS 过滤本质上是在 `fetch_k` 个候选里筛，这里把 `fetch_k` 设为全量，相当于前过滤；数据量大时应换成原生支持过滤检索的向量库（Milvus、Qdrant）。
+- **为什么列表查询要按食谱去重**：同一篇食谱的多个子块常常包揽 Top-3，回溯后只剩 1 道菜，推荐类问题需要的是多样性。
+- **为什么只让 LLM 在用户明确提到时才填分类**：过滤条件在召回阶段生效，LLM 猜错分类（比如把“番茄炒蛋”猜成荤菜）会直接把正确答案排除掉。
+- **为什么合并成一次查询分析**：原来每个问题要调用 3 次 LLM（意图分析、查询重写、生成），现在查询分析合并为一次调用，用 JSON mode + Pydantic 保证结构；解析失败时降级为“追问补全 + 普通路由”，并在界面上标出“已降级”，避免静默失败。
+- **为什么需要索引指纹**：向量化是最慢的一步，所以要缓存索引；但缓存必须和数据一致。指纹由嵌入模型名和所有块的 ID、正文计算，任何一项变化都会触发重建。块 ID 是确定性的（`父文档ID_序号`），缓存里的块和 BM25 的块才能一一对应。
+- **为什么 FastAPI 接口用 `def` 而不是 `async def`**：问答过程是同步阻塞的（LLM 请求、模型推理），`def` 接口会被放进线程池执行，不会卡住事件循环；SSE 用同步生成器，Starlette 同样在线程池里迭代。
+- **为什么前端用 fetch 读 SSE 而不是 EventSource**：EventSource 只支持 GET，无法在请求体里携带对话历史。SSE 是服务器到浏览器的单向推送，正好适合流式输出；WebSocket 是双向通道，这里用不上。
+
+## 学习路径
+
+1. 运行 `python notebooks/rag_walkthrough.py`（或在 IDE 里按 `# %%` 逐个 cell 运行），看分块、向量相似度、BM25 分词、RRF、前过滤的中间结果。
+2. 打开 Streamlit，展开“检索详情”，对照排名表理解向量名次、BM25 名次、RRF 分数和重排分数如何决定最终结果。
+3. 修改 `config.py`（如 `candidate_k`、`rerank_candidates`、`use_rerank`）或停用词表，运行 `python eval/run_eval.py` 观察指标变化。
 
 ## 运行测试
 
 ```powershell
 python -m unittest discover -s tests
 ```
+
+测试用假对象替代 LLM、向量库和重排模型，不需要 API Key，也不加载模型。
 
 ## Acknowledgements
 
@@ -87,7 +181,7 @@ python -m unittest discover -s tests
 - [All-in-RAG](https://github.com/datawhalechina/all-in-rag)：提供 RAG 基础架构与技术参考（CC BY-NC-SA 4.0）。
 - [HowToCook](https://github.com/Anduin2017/HowToCook)：提供食谱知识库数据来源。
 
-在原有基础上，完成了项目独立化改造、DeepSeek 模型接入、单次调用联合查询分析（路由 + 错别字纠正 + 元数据过滤）、异常降级以及 Streamlit Web 界面封装，并将持续迭代扩展。
+在原有基础上，完成了项目独立化改造、DeepSeek 模型接入、联合查询分析（追问补全 + 纠错 + 路由 + 改写 + 过滤）与降级、元数据前过滤、Cross-Encoder 重排、索引指纹、检索评测、多轮对话、FastAPI SSE 接口与 Streamlit 检索可视化。
 
 ## License
 
