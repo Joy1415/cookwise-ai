@@ -6,17 +6,19 @@ import os
 import sys
 import logging
 from pathlib import Path
+from typing import Dict, List, Optional
 
 # 添加模块路径
 sys.path.append(str(Path(__file__).parent))
 
 from dotenv import load_dotenv
-from config import DEFAULT_CONFIG, RAGConfig
+from config import DEFAULT_CONFIG, RAGConfig, resolve_model
 from rag_modules import (
     DataPreparationModule,
     IndexConstructionModule,
     RetrievalOptimizationModule,
-    GenerationIntegrationModule
+    GenerationIntegrationModule,
+    RequestStats,
 )
 
 # 加载项目根目录下的环境变量
@@ -27,6 +29,9 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+NO_RESULT_ANSWER = "抱歉，没有找到相关的食谱信息。请尝试其他菜品名称或关键词。"
+
 
 class RecipeRAGSystem:
     """食谱RAG系统主类"""
@@ -72,11 +77,26 @@ class RecipeRAGSystem:
         self.generation_module = GenerationIntegrationModule(
             model_name=self.config.llm_model,
             temperature=self.config.temperature,
-            max_tokens=self.config.max_tokens
+            max_tokens=self.config.max_tokens,
+            max_context_length=self.config.max_context_length,
         )
 
         print("✅ 系统初始化完成！")
-    
+
+    def _load_reranker(self):
+        """加载重排模型；失败时（如无法下载模型）降级为不重排，不影响主流程"""
+        if not self.config.use_rerank:
+            return None
+        try:
+            from rag_modules.reranker import CrossEncoderReranker
+            return CrossEncoderReranker(
+                resolve_model(self.config.rerank_model),
+                max_length=self.config.rerank_max_length,
+            )
+        except Exception as exc:
+            logger.warning(f"重排模型加载失败，将跳过重排: {exc}")
+            return None
+
     def build_knowledge_base(self):
         """构建知识库"""
         print("\n正在构建知识库...")
@@ -105,6 +125,8 @@ class RecipeRAGSystem:
             vectorstore,
             chunks,
             candidate_k=self.config.candidate_k,
+            reranker=self._load_reranker(),
+            rerank_candidates=self.config.rerank_candidates,
         )
 
         # 4. 显示统计信息
@@ -114,175 +136,129 @@ class RecipeRAGSystem:
         print(f"   文本块数: {stats['total_chunks']}")
         print(f"   菜品分类: {list(stats['categories'].keys())}")
         print(f"   难度分布: {stats['difficulties']}")
+        print(f"   重排模型: {self.config.rerank_model if self.retrieval_module.reranker else '未启用'}")
 
         print("✅ 知识库构建完成！")
     
-    def ask_question(self, question: str, stream: bool = False, return_sources: bool = False):
+    def ask_question(
+        self,
+        question: str,
+        stream: bool = False,
+        return_sources: bool = False,
+        history: Optional[List[Dict[str, str]]] = None,
+    ):
         """
         回答用户问题
 
         Args:
             question: 用户问题
             stream: 是否使用流式输出
-            return_sources: 是否返回源文档
+            return_sources: 是否同时返回参考食谱和查询分析
+            history: 之前的对话 [{"role": "user"|"assistant", "content": "..."}]，用于补全追问
 
         Returns:
-            生成的回答或生成器
+            stream=False 时为回答字符串，stream=True 时为文本生成器（列表/无结果时仍是字符串）；
+            return_sources=True 时返回 (回答, 参考食谱, 查询分析)。
+            查询分析里的 stats 是 RequestStats 对象，流式输出消费完后才包含生成阶段的数据。
         """
         if not all([self.retrieval_module, self.generation_module]):
             raise ValueError("请先构建知识库")
         
         print(f"\n❓ 用户问题: {question}")
+        stats = RequestStats()
 
-        # 1. 查询路由 + 错别字纠错 + 元数据过滤提取（单次 LLM 调用）
-        categories = DataPreparationModule.get_supported_categories()
-        difficulties = DataPreparationModule.get_supported_difficulties()
-        intent = self.generation_module.analyze_query_intent(question, categories, difficulties)
+        # 1. 联合查询分析：追问补全 + 错别字纠错 + 路由 + 检索查询改写 + 过滤条件（单次 LLM 调用）
+        intent = self.generation_module.analyze_query(
+            question,
+            DataPreparationModule.get_supported_categories(),
+            DataPreparationModule.get_supported_difficulties(),
+            history=history,
+            stats=stats,
+        )
         route_type = intent["route"]
-        effective_query = intent["corrected_query"]
+        effective_query = intent["standalone_query"]
+        search_query = intent["search_query"]
         print(f"🎯 查询类型: {route_type}")
         if effective_query != question:
-            print(f"✏️ 错别字纠错: '{question}' → '{effective_query}'")
+            print(f"✏️ 问题补全/纠错: '{question}' → '{effective_query}'")
+        if search_query != effective_query:
+            print(f"📝 检索查询改写: '{search_query}'")
 
-        # 2. 智能查询重写（根据路由类型）
-        if route_type == 'list':
-            # 列表查询保持纠错后的原查询
-            rewritten_query = effective_query
-            print(f"📝 列表查询保持原样: {effective_query}")
-        else:
-            # 详细查询和一般查询使用智能重写
-            print("🤖 智能分析查询...")
-            rewritten_query = self.generation_module.query_rewrite(effective_query)
-
-        # 3. 检索相关子块（规则提取与 LLM 结构化提取合并，LLM 优先）
-        print("🔍 检索相关文档...")
+        # 2. 过滤条件：规则提取与 LLM 结构化提取合并，LLM 优先
         filters = self._extract_filters_from_query(effective_query)
         filters.update(intent["filters"])
-
-        # 查询分析快照：后面给网页「检索详情」用，先只放分析阶段信息
-        analysis = {
-            "question": question,
-            "corrected_query": effective_query,
-            "rewritten_query": rewritten_query,
-            "route": route_type,
-            "filters": filters,
-        }
-
         if filters:
             print(f"应用过滤条件: {filters}")
 
-        # 统一走带排名的检索，便于网页展示向量/BM25/RRF 过程
-        # 列表查询要的是“多道不同的菜”，所以放宽数量并按食谱去重
+        # 3. 检索。列表查询要的是“多道不同的菜”，所以放宽数量并按食谱去重
+        print("🔍 检索相关文档...")
         is_list = route_type == 'list'
-        relevant_chunks, ranking = self.retrieval_module.search_with_ranking(
-            rewritten_query,
-            filters,
-            self.config.list_top_k if is_list else self.config.top_k,
-            diverse=is_list,
-        )
-        analysis["ranking"] = ranking
+        with stats.track("检索"):
+            relevant_chunks, ranking = self.retrieval_module.search_with_ranking(
+                search_query,
+                filters,
+                self.config.list_top_k if is_list else self.config.top_k,
+                diverse=is_list,
+            )
 
-        # 显示检索到的子块信息
-        if relevant_chunks:
-            chunk_info = []
-            for chunk in relevant_chunks:
-                dish_name = chunk.metadata.get('dish_name', '未知菜品')
-                # 尝试从内容中提取章节标题
-                content_preview = chunk.page_content[:100].strip()
-                if content_preview.startswith('#'):
-                    # 如果是标题开头，提取标题（仅取第一行）
-                    title_end = content_preview.find('\n') if '\n' in content_preview else len(content_preview)
-                    section_title = content_preview[:title_end].replace('#', '').strip()
-                    chunk_info.append(f"{dish_name}({section_title})")
-                else:
-                    chunk_info.append(f"{dish_name}(内容片段)")
+        analysis = {
+            "question": question,
+            "corrected_query": effective_query,
+            "rewritten_query": search_query,
+            "route": route_type,
+            "filters": filters,
+            "degraded": intent["degraded"],
+            "reranked": self.retrieval_module.reranker is not None,
+            "ranking": ranking,
+            "stats": stats,
+        }
 
-            print(f"找到 {len(relevant_chunks)} 个相关文档块: {', '.join(chunk_info)}")
-        else:
-            print(f"找到 {len(relevant_chunks)} 个相关文档块")
-
-        # 4. 检查是否找到相关内容
         if not relevant_chunks:
-            answer = "抱歉，没有找到相关的食谱信息。请尝试其他菜品名称或关键词。"
-            if return_sources:
-                return answer, [], analysis
-            return answer
+            print("未找到相关文档块")
+            return (NO_RESULT_ANSWER, [], analysis) if return_sources else NO_RESULT_ANSWER
+
+        # 4. 子块回溯父文档（完整食谱）
+        relevant_docs = self.data_module.get_parent_documents(relevant_chunks)
+        print(f"找到文档: {', '.join(doc.metadata.get('dish_name', '未知菜品') for doc in relevant_docs)}")
 
         # 5. 根据路由类型选择回答方式
-        if route_type == 'list':
-            # 列表查询：直接返回菜品名称列表
-            print("📋 生成菜品列表...")
-            relevant_docs = self.data_module.get_parent_documents(relevant_chunks)
-
-            # 显示找到的文档名称
-            doc_names = []
-            for doc in relevant_docs:
-                dish_name = doc.metadata.get('dish_name', '未知菜品')
-                doc_names.append(dish_name)
-
-            if doc_names:
-                print(f"找到文档: {', '.join(doc_names)}")
-
-            answer = self.generation_module.generate_list_answer(question, relevant_docs)
+        if is_list:
+            # 列表查询直接列出菜名，不调用 LLM
+            answer = self.generation_module.generate_list_answer(effective_query, relevant_docs)
         else:
-            # 详细查询：获取完整文档并生成详细回答
-            print("获取完整文档...")
-            relevant_docs = self.data_module.get_parent_documents(relevant_chunks)
-
-            # 显示找到的文档名称
-            doc_names = []
-            for doc in relevant_docs:
-                dish_name = doc.metadata.get('dish_name', '未知菜品')
-                doc_names.append(dish_name)
-
-            if doc_names:
-                print(f"找到文档: {', '.join(doc_names)}")
+            mode = "step_by_step" if route_type == "detail" else "basic"
+            print("✍️ 生成回答...")
+            if stream:
+                answer = self.generation_module.stream_answer(effective_query, relevant_docs, mode, stats)
             else:
-                print(f"对应 {len(relevant_docs)} 个完整文档")
+                answer = self.generation_module.generate_answer(effective_query, relevant_docs, mode, stats)
 
-            print("✍️ 生成详细回答...")
-
-            # 根据路由类型自动选择回答模式
-            if route_type == "detail":
-                # 详细查询使用分步指导模式
-                if stream:
-                    answer = self.generation_module.generate_step_by_step_answer_stream(question, relevant_docs)
-                else:
-                    answer = self.generation_module.generate_step_by_step_answer(question, relevant_docs)
-            else:
-                # 一般查询使用基础回答模式
-                if stream:
-                    answer = self.generation_module.generate_basic_answer_stream(question, relevant_docs)
-                else:
-                    answer = self.generation_module.generate_basic_answer(question, relevant_docs)
-
-        # return_sources=True 时返回三样东西：回答、参考食谱、查询分析
         if return_sources:
-            sources = []
-            for doc in relevant_docs:
-                sources.append({
+            sources = [
+                {
                     "dish_name": doc.metadata.get("dish_name", "未知菜品"),
                     "category": doc.metadata.get("category", "未知"),
                     "difficulty": doc.metadata.get("difficulty", "未知"),
                     "preview": doc.page_content[:150].strip(),
-                })
+                }
+                for doc in relevant_docs
+            ]
             return answer, sources, analysis
 
         return answer
 
     def _extract_filters_from_query(self, query: str) -> dict:
         """
-        从用户问题中提取元数据过滤条件
+        从用户问题中提取元数据过滤条件（规则兜底，LLM 结构化提取失败时仍能过滤）
         """
         filters = {}
         # 分类关键词
-        category_keywords = DataPreparationModule.get_supported_categories()
-        for cat in category_keywords:
+        for cat in DataPreparationModule.get_supported_categories():
             if cat in query:
                 filters['category'] = cat
                 break
 
-        # 难度关键词
+        # 难度关键词：先匹配长的，避免“非常简单”被识别成“简单”
         difficulty_keywords = DataPreparationModule.get_supported_difficulties()
         for diff in sorted(difficulty_keywords, key=len, reverse=True):
             if diff in query:
@@ -292,40 +268,45 @@ class RecipeRAGSystem:
         return filters
     
     def run_interactive(self):
-        """运行交互式问答"""
+        """运行交互式问答（支持多轮追问）"""
         print("=" * 60)
         print("🍽️  尝尝咸淡RAG系统 - 交互式问答  🍽️")
         print("=" * 60)
         print("💡 解决您的选择困难症，告别'今天吃什么'的世纪难题！")
         
-        # 初始化系统
         self.initialize_system()
-        
-        # 构建知识库
         self.build_knowledge_base()
         
-        print("\n交互式问答 (输入'退出'结束):")
-        
+        print("\n交互式问答 (输入'退出'结束，输入'清空'开始新对话):")
+        history: List[Dict[str, str]] = []
+
         while True:
             try:
                 user_input = input("\n您的问题: ").strip()
                 if user_input.lower() in ['退出', 'quit', 'exit', '']:
                     break
-                
-                # 询问是否使用流式输出
-                stream_choice = input("是否使用流式输出? (y/n, 默认y): ").strip().lower()
-                use_stream = stream_choice != 'n'
+                if user_input == '清空':
+                    history = []
+                    print("已开始新对话")
+                    continue
 
                 print("\n回答:")
-                if use_stream:
-                    # 流式输出
-                    for chunk in self.ask_question(user_input, stream=True):
-                        print(chunk, end="", flush=True)
-                    print("\n")
+                result = self.ask_question(user_input, stream=True, history=history)
+                if isinstance(result, str):
+                    answer = result
+                    print(answer)
                 else:
-                    # 普通输出
-                    answer = self.ask_question(user_input, stream=False)
-                    print(f"{answer}\n")
+                    parts = []
+                    for chunk in result:
+                        print(chunk, end="", flush=True)
+                        parts.append(chunk)
+                    answer = "".join(parts)
+                    print()
+
+                history += [
+                    {"role": "user", "content": user_input},
+                    {"role": "assistant", "content": answer},
+                ]
                 
             except KeyboardInterrupt:
                 break
@@ -338,12 +319,8 @@ class RecipeRAGSystem:
 def main():
     """主函数"""
     try:
-        # 创建RAG系统
         rag_system = RecipeRAGSystem()
-        
-        # 运行交互式问答
         rag_system.run_interactive()
-        
     except Exception as e:
         logger.error(f"系统运行出错: {e}")
         print(f"系统错误: {e}")
