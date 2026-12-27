@@ -1,0 +1,106 @@
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from langchain_core.documents import Document
+from langchain_core.messages import AIMessage
+
+from rag_modules.generation_integration import GenerationIntegrationModule, QueryAnalysis, RequestStats
+
+CATEGORIES = ["荤菜", "素菜"]
+DIFFICULTIES = ["简单", "中等"]
+
+
+def make_module(max_context_length: int = 4000) -> GenerationIntegrationModule:
+    """跳过 setup_llm，不需要 API Key 也不发网络请求"""
+    module = GenerationIntegrationModule.__new__(GenerationIntegrationModule)
+    module.max_context_length = max_context_length
+    module.llm = MagicMock()
+    module.analyzer = MagicMock()
+    return module
+
+
+def recipe(name: str, length: int) -> Document:
+    return Document(page_content="步" * length, metadata={"dish_name": name, "category": "素菜", "difficulty": "简单"})
+
+
+class TestBuildContext(unittest.TestCase):
+    def test_oversized_first_doc_is_truncated_not_dropped(self):
+        context = make_module(max_context_length=100)._build_context([recipe("长食谱", 500)])
+        self.assertIn("长食谱", context)
+        self.assertIn("已截断", context)
+
+    def test_stops_before_doc_that_exceeds_budget(self):
+        context = make_module(max_context_length=200)._build_context([recipe("A", 100), recipe("B", 150)])
+        self.assertIn("A", context)
+        self.assertNotIn("【食谱 2】", context)
+
+    def test_empty_docs(self):
+        self.assertEqual(make_module()._build_context([]), "暂无相关食谱信息。")
+
+
+class TestListAnswer(unittest.TestCase):
+    def test_lists_every_distinct_dish(self):
+        docs = [recipe(name, 10) for name in ["A", "B", "A", "C", "D", "E"]]
+        answer = make_module().generate_list_answer("推荐", docs)
+        for i, name in enumerate(["A", "B", "C", "D", "E"], 1):
+            self.assertIn(f"{i}. {name}", answer)
+        self.assertNotIn("还有其他", answer)
+
+
+class TestAnalyzeQuery(unittest.TestCase):
+    def test_structured_result_is_validated_and_usage_recorded(self):
+        module = make_module()
+        module.analyzer.invoke.return_value = {
+            "raw": AIMessage(content="{}", usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}),
+            "parsed": QueryAnalysis(
+                standalone_query="推荐几个简单的素菜",
+                route="list",
+                search_query="简单素菜推荐",
+                category="素菜",
+                difficulty="超级简单",  # 不在候选列表里，应被丢弃
+            ),
+            "parsing_error": None,
+        }
+        stats = RequestStats()
+        result = module.analyze_query("推荐几个简单的素材", CATEGORIES, DIFFICULTIES, stats=stats)
+
+        self.assertEqual(result["route"], "list")
+        self.assertEqual(result["standalone_query"], "推荐几个简单的素菜")
+        self.assertEqual(result["search_query"], "简单素菜推荐")
+        self.assertEqual(result["filters"], {"category": "素菜"})
+        self.assertFalse(result["degraded"])
+        self.assertEqual(stats.to_dict()["total_tokens"], 15)
+
+    def test_falls_back_when_structured_output_fails(self):
+        module = make_module()
+        module.analyzer.invoke.side_effect = ValueError("bad json")
+        module.query_router = MagicMock(return_value="detail")
+        module.clarify_followup = MagicMock(return_value="红烧肉没有冰糖怎么办")
+
+        history = [{"role": "user", "content": "红烧肉怎么做"}]
+        result = module.analyze_query("没有冰糖怎么办", CATEGORIES, DIFFICULTIES, history=history)
+
+        self.assertTrue(result["degraded"])
+        self.assertEqual(result["route"], "detail")
+        self.assertEqual(result["standalone_query"], "红烧肉没有冰糖怎么办")
+        self.assertEqual(result["filters"], {})
+        module.query_router.assert_called_once_with("红烧肉没有冰糖怎么办")
+
+
+class TestRequestStats(unittest.TestCase):
+    def test_track_records_time_and_tokens(self):
+        stats = RequestStats()
+        with stats.track("生成回答") as record:
+            RequestStats.add_usage(record, {"input_tokens": 3, "output_tokens": 4})
+        RequestStats.add_usage(record, None)
+        summary = stats.to_dict()
+        self.assertEqual(summary["stages"][0]["stage"], "生成回答")
+        self.assertEqual(summary["total_tokens"], 7)
+
+
+if __name__ == "__main__":
+    unittest.main()
