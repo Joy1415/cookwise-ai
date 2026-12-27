@@ -1,0 +1,59 @@
+[project]
+name = "cookwise-ai"
+version = "0.1.0"
+description = "基于 RAG 的中文菜谱问答系统"
+requires-python = ">=3.12"
+dependencies = [
+    "faiss-cpu>=1.7.0",
+    "fastapi>=0.115.0",
+    "httpx>=0.27.0",
+    "jieba>=0.42.1",
+    "langchain-community==0.3.27",
+    "langchain-core>=0.3.60,<0.4.0",
+    "langchain-huggingface==0.3.1",
+    "langchain-openai>=0.3.0,<0.4.0",
+    "langchain-text-splitters==0.3.8",
+    "openai>=1.86.0,<2.0.0",
+    "pydantic>=2.0",
+    "python-dotenv>=1.0.0",
+    "rank-bm25==0.2.2",
+    "sentence-transformers>=3.0.0",
+    "streamlit>=1.40.0",
+    "torch>=2.16.0",
+    "uvicorn>=0.30.0",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+extend-select = ["I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["config.py", "main.py", "api.py", "rag_modules"]
+ignore_missing_imports = true
+check_untyped_defs = true

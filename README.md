@@ -59,19 +59,23 @@ cookwise-ai/
 ├── app.py                        # Streamlit 入口
 ├── api.py                        # FastAPI 入口
 ├── config.py                     # 配置
+├── pyproject.toml / uv.lock      # 依赖声明与锁文件（uv 管理），以及 Ruff、mypy、pytest 配置
+├── .pre-commit-config.yaml       # 提交前自动检查
 ├── Dockerfile / docker-compose.yml
-└── requirements.txt
+└── requirements.txt              # Docker 构建暂用
 ```
 
 ## 快速开始
 
 ### 1. 安装依赖
 
+先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，然后：
+
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+uv sync
 ```
+
+uv 会按 `.python-version` 准备 Python 3.12，在 `.venv` 里安装 `uv.lock` 锁定的全部依赖（torch 使用 CPU 版）。之后的命令都用 `uv run` 执行，不需要手动激活虚拟环境。
 
 ### 2. 配置 API Key
 
@@ -90,7 +94,7 @@ DeepSeek 兼容 OpenAI 协议，代码里直接用 `ChatOpenAI`，只把 `base_u
 嵌入模型和重排模型首次运行时会从 HuggingFace 自动下载。网络慢或被限速时，先从 ModelScope 下载到 `models/`，程序会优先使用本地模型：
 
 ```powershell
-python scripts/download_models.py
+uv run python scripts/download_models.py
 ```
 
 重排模型加载失败时系统会自动跳过重排，不影响使用；也可以在 `config.py` 设置 `use_rerank=False`。
@@ -98,9 +102,9 @@ python scripts/download_models.py
 ### 5. 启动
 
 ```powershell
-python main.py                       # 命令行（支持多轮追问，输入“清空”开始新对话）
-python -m streamlit run app.py       # Streamlit 界面（含检索详情面板）
-uvicorn api:app --port 8000          # FastAPI：http://localhost:8000 是网页前端，/docs 是接口文档
+uv run python main.py                # 命令行（支持多轮追问，输入“清空”开始新对话）
+uv run streamlit run app.py          # Streamlit 界面（含检索详情面板）
+uv run uvicorn api:app --port 8000   # FastAPI：http://localhost:8000 是网页前端，/docs 是接口文档
 ```
 
 首次运行会构建向量索引并保存到 `vector_index/`，之后只要数据和模型没变就直接加载。
@@ -126,8 +130,8 @@ docker compose up --build   # API: http://localhost:8000，Streamlit: http://loc
 ## 检索评测
 
 ```powershell
-python eval/run_eval.py               # 四种方案对比，结果写入 eval/results.md
-python eval/run_eval.py --sweep       # 扫描重排候选数，结果写入 eval/rerank_sweep.md
+uv run python eval/run_eval.py           # 四种方案对比，结果写入 eval/results.md
+uv run python eval/run_eval.py --sweep   # 扫描重排候选数，结果写入 eval/rerank_sweep.md
 ```
 
 只评测检索环节，不调用 LLM。评测粒度为菜品。48 条标注问题，分为精确菜名、同义别名、按食材、口语描述四类。
@@ -162,17 +166,24 @@ python eval/run_eval.py --sweep       # 扫描重排候选数，结果写入 eva
 
 ## 学习路径
 
-1. 运行 `python notebooks/rag_walkthrough.py`（或在 IDE 里按 `# %%` 逐个 cell 运行），看分块、向量相似度、BM25 分词、RRF、前过滤的中间结果。
+1. 运行 `uv run python notebooks/rag_walkthrough.py`（或在 IDE 里按 `# %%` 逐个 cell 运行），看分块、向量相似度、BM25 分词、RRF、前过滤的中间结果。
 2. 打开 Streamlit，展开“检索详情”，对照排名表理解向量名次、BM25 名次、RRF 分数和重排分数如何决定最终结果。
-3. 修改 `config.py`（如 `candidate_k`、`rerank_candidates`、`use_rerank`）或停用词表，运行 `python eval/run_eval.py` 观察指标变化。
+3. 修改 `config.py`（如 `candidate_k`、`rerank_candidates`、`use_rerank`）或停用词表，运行 `uv run python eval/run_eval.py` 观察指标变化。
 
-## 运行测试
+## 测试与代码检查
 
 ```powershell
-python -m unittest discover -s tests
+uv run pytest
 ```
 
 测试用假对象替代 LLM、向量库和重排模型，不需要 API Key，也不加载模型。
+
+```powershell
+uv run ruff check .            # 代码检查
+uv run ruff format --check .   # 格式检查
+uv run mypy                    # 类型检查
+uv run pre-commit install      # 安装 git 钩子：每次提交前自动运行以上检查和密钥扫描
+```
 
 ## Acknowledgements
 
