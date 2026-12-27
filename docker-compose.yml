@@ -1,0 +1,29 @@
+# 一条命令启动：docker compose up --build
+# - API + 网页前端：http://localhost:8000
+# - Streamlit 界面：http://localhost:8501
+x-common: &common
+  image: cookwise-ai
+  env_file: .env
+  volumes:
+    - ./data:/app/data:ro
+    - ./models:/app/models
+    - ./vector_index:/app/vector_index
+    - hf-cache:/root/.cache/huggingface
+
+services:
+  api:
+    <<: *common
+    build: .
+    ports:
+      - "8000:8000"
+
+  streamlit:
+    <<: *common
+    command: ["streamlit", "run", "app.py", "--server.address", "0.0.0.0", "--server.port", "8501", "--server.headless", "true"]
+    ports:
+      - "8501:8501"
+    depends_on:
+      - api
+
+volumes:
+  hf-cache:
