@@ -1,12 +1,13 @@
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage
+from pydantic import SecretStr
 
 from rag_modules.generation_integration import GenerationIntegrationModule, QueryAnalysis, RequestStats
 
@@ -89,6 +90,25 @@ class TestAnalyzeQuery(unittest.TestCase):
         self.assertEqual(result["standalone_query"], "红烧肉没有冰糖怎么办")
         self.assertEqual(result["filters"], {})
         module.query_router.assert_called_once_with("红烧肉没有冰糖怎么办")
+
+
+class TestSetupLLM(unittest.TestCase):
+    @patch("rag_modules.generation_integration.ChatOpenAI")
+    def test_llm_receives_configured_connection_settings(self, chat_openai):
+        GenerationIntegrationModule(
+            api_key=SecretStr("sk-test"), base_url="http://example.test", timeout=12, max_retries=1
+        )
+        kwargs = chat_openai.call_args.kwargs
+        self.assertEqual(kwargs["base_url"], "http://example.test")
+        self.assertEqual(kwargs["timeout"], 12)
+        self.assertEqual(kwargs["max_retries"], 1)
+        self.assertEqual(kwargs["api_key"].get_secret_value(), "sk-test")
+
+    @patch("rag_modules.generation_integration.ChatOpenAI")
+    def test_empty_api_key_is_rejected(self, chat_openai):
+        with self.assertRaises(ValueError):
+            GenerationIntegrationModule(api_key=SecretStr(""))
+        chat_openai.assert_not_called()
 
 
 class TestRequestStats(unittest.TestCase):

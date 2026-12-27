@@ -1,6 +1,8 @@
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -21,6 +23,24 @@ class TestConfig(unittest.TestCase):
         cfg_dict = DEFAULT_CONFIG.to_dict()
         restored = RAGConfig.from_dict(cfg_dict)
         self.assertEqual(restored, DEFAULT_CONFIG)
+
+    def test_env_var_overrides_default(self):
+        with patch.dict(os.environ, {"COOKWISE_TOP_K": "7"}):
+            config = RAGConfig()
+        self.assertEqual(config.top_k, 7)
+        self.assertIsInstance(config.top_k, int)
+
+    def test_api_key_is_secret(self):
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sk-test"}):
+            config = RAGConfig()
+        self.assertNotIn("sk-test", repr(config))
+        self.assertIsNotNone(config.deepseek_api_key)
+        self.assertEqual(config.deepseek_api_key.get_secret_value(), "sk-test")
+
+    def test_to_dict_excludes_api_key(self):
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sk-test"}):
+            config = RAGConfig()
+        self.assertNotIn("deepseek_api_key", config.to_dict())
 
 
 if __name__ == "__main__":

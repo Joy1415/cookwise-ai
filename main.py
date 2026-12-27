@@ -3,15 +3,12 @@ RAG系统主程序
 """
 
 import logging
-import os
 import sys
 from collections.abc import Iterator
 from pathlib import Path
 
 # 添加模块路径
 sys.path.append(str(Path(__file__).parent))
-
-from dotenv import load_dotenv
 
 from config import DEFAULT_CONFIG, RAGConfig, resolve_model
 from rag_modules import (
@@ -22,8 +19,6 @@ from rag_modules import (
     RetrievalOptimizationModule,
 )
 
-# 加载项目根目录下的环境变量
-load_dotenv(Path(__file__).resolve().parent / ".env", override=True)
 # 配置日志
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -52,7 +47,7 @@ class RecipeRAGSystem:
             raise FileNotFoundError(f"数据路径不存在: {self.config.data_path}")
 
         # 检查API密钥
-        if not os.getenv("DEEPSEEK_API_KEY"):
+        if self.config.deepseek_api_key is None:
             raise ValueError("请设置 DEEPSEEK_API_KEY 环境变量")
 
     def initialize_system(self):
@@ -76,6 +71,10 @@ class RecipeRAGSystem:
             temperature=self.config.temperature,
             max_tokens=self.config.max_tokens,
             max_context_length=self.config.max_context_length,
+            api_key=self.config.deepseek_api_key,
+            base_url=self.config.llm_base_url,
+            timeout=self.config.llm_timeout,
+            max_retries=self.config.llm_max_retries,
         )
 
         print("✅ 系统初始化完成！")

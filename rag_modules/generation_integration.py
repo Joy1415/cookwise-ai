@@ -3,7 +3,6 @@
 """
 
 import logging
-import os
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -171,6 +170,10 @@ class GenerationIntegrationModule:
         temperature: float = 0.1,
         max_tokens: int = 2048,
         max_context_length: int = 4000,
+        api_key: SecretStr | None = None,
+        base_url: str = "https://api.deepseek.com",
+        timeout: float = 60.0,
+        max_retries: int = 2,
     ):
         """
         初始化生成集成模块
@@ -180,11 +183,19 @@ class GenerationIntegrationModule:
             temperature: 生成温度
             max_tokens: 最大token数
             max_context_length: 传给 LLM 的食谱上下文最大字符数
+            api_key: LLM 的 API Key
+            base_url: OpenAI 兼容接口地址
+            timeout: 单次请求超时秒数
+            max_retries: 失败重试次数
         """
         self.model_name = model_name
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.max_context_length = max_context_length
+        self.api_key = api_key
+        self.base_url = base_url
+        self.timeout = timeout
+        self.max_retries = max_retries
         self.llm: ChatOpenAI
         self.setup_llm()
 
@@ -192,8 +203,7 @@ class GenerationIntegrationModule:
         """初始化大语言模型"""
         logger.info(f"正在初始化LLM: {self.model_name}")
 
-        api_key = os.getenv("DEEPSEEK_API_KEY")
-        if not api_key:
+        if self.api_key is None or not self.api_key.get_secret_value():
             raise ValueError("请设置 DEEPSEEK_API_KEY 环境变量")
 
         # DeepSeek 兼容 OpenAI 协议，换 base_url 即可复用 ChatOpenAI
@@ -201,8 +211,10 @@ class GenerationIntegrationModule:
             model=self.model_name,
             temperature=self.temperature,
             max_completion_tokens=self.max_tokens,
-            api_key=SecretStr(api_key),
-            base_url="https://api.deepseek.com",
+            api_key=self.api_key,
+            base_url=self.base_url,
+            timeout=self.timeout,
+            max_retries=self.max_retries,
             extra_body={"thinking": {"type": "disabled"}},
             # 流式输出时在最后一个分片里返回 token 用量
             stream_usage=True,
