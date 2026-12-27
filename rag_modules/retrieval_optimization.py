@@ -3,6 +3,7 @@
 """
 
 import logging
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import jieba
@@ -11,6 +12,21 @@ from langchain_core.documents import Document
 from rank_bm25 import BM25Okapi
 
 logger = logging.getLogger(__name__)
+
+# 问句里的高频虚词。不去掉的话，正文里恰好多次出现“怎么”“做”的食谱会靠这些词拿高分
+STOPWORDS = {
+    "的", "了", "吗", "呢", "吧", "啊", "和", "与", "或", "是", "在", "有", "我", "你", "要", "想",
+    "怎么", "怎样", "如何", "什么", "哪些", "哪个", "可以", "能", "一下", "一些", "一个", "几个",
+    "做", "做法", "好吃", "需要", "步骤", "方法", "多久", "点", "用", "来", "吃",
+}
+
+
+def tokenize(text: str) -> List[str]:
+    """jieba 分词 + 去停用词 + 去标点空白"""
+    return [
+        token for token in jieba.lcut(text)
+        if token.strip() and token not in STOPWORDS and not re.fullmatch(r"[\W_]+", token)
+    ]
 
 
 def matches_filters(metadata: Dict[str, Any], filters: Dict[str, Any]) -> bool:
@@ -31,6 +47,7 @@ class RetrievalOptimizationModule:
         chunks: List[Document],
         candidate_k: int = 20,
         reranker=None,
+        rerank_candidates: int = 30,
     ):
         """
         初始化检索优化模块
@@ -40,11 +57,13 @@ class RetrievalOptimizationModule:
             chunks: 文档块列表（必须与向量索引中的块一致）
             candidate_k: 每一路召回的候选数量
             reranker: 可选的重排器，需提供 rerank(query, docs) -> List[float]
+            rerank_candidates: 只对 RRF 排名前 N 的块做重排（重排耗时与候选数成正比）
         """
         self.vectorstore = vectorstore
         self.chunks = chunks
         self.candidate_k = candidate_k
         self.reranker = reranker
+        self.rerank_candidates = rerank_candidates
         self.setup_retrievers()
 
     def setup_retrievers(self):
@@ -52,7 +71,7 @@ class RetrievalOptimizationModule:
         logger.info("正在设置检索器...")
 
         # 用 jieba 对中文分词，默认的空格分词对中文无效
-        tokenized_corpus = [jieba.lcut(chunk.page_content) for chunk in self.chunks]
+        tokenized_corpus = [tokenize(chunk.page_content) for chunk in self.chunks]
         self.bm25 = BM25Okapi(tokenized_corpus)
 
         logger.info("检索器设置完成")
@@ -83,7 +102,7 @@ class RetrievalOptimizationModule:
         IDF 等统计量仍基于全量语料计算，只是把不满足条件的块排除在排序之外。
         """
         k = k or self.candidate_k
-        scores = self.bm25.get_scores(jieba.lcut(query))
+        scores = self.bm25.get_scores(tokenize(query))
         candidates = [
             i for i, chunk in enumerate(self.chunks)
             if scores[i] > 0 and (not filters or matches_filters(chunk.metadata, filters))
@@ -160,14 +179,15 @@ class RetrievalOptimizationModule:
         return selected, ranking
 
     def _apply_rerank(self, query: str, docs: List[Document]) -> List[Document]:
-        """用 Cross-Encoder 对 RRF 候选精排，分数写入副本的元数据。"""
-        scores = self.reranker.rerank(query, docs)
+        """用 Cross-Encoder 对 RRF 前 N 个候选精排，其余保持 RRF 顺序排在后面。"""
+        head, tail = docs[:self.rerank_candidates], docs[self.rerank_candidates:]
+        scores = self.reranker.rerank(query, head)
         rescored = [
             doc.model_copy(update={"metadata": {**doc.metadata, "rerank_score": float(score)}})
-            for doc, score in zip(docs, scores)
+            for doc, score in zip(head, scores)
         ]
         rescored.sort(key=lambda d: d.metadata["rerank_score"], reverse=True)
-        return rescored
+        return rescored + tail
 
     def _rrf_rerank(self, vector_docs: List[Document], bm25_docs: List[Document], k: int = 60) -> List[Document]:
         """

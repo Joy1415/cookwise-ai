@@ -7,6 +7,13 @@ from pathlib import Path
 from typing import Dict, Any
 
 BASE_DIR = Path(__file__).resolve().parent
+MODELS_DIR = BASE_DIR / "models"
+
+
+def resolve_model(name: str) -> str:
+    """models/ 下有同名本地模型（见 scripts/download_models.py）时用本地路径，否则用 HuggingFace 模型名"""
+    local = MODELS_DIR / name.split("/")[-1]
+    return str(local) if (local / "config.json").exists() else name
 
 @dataclass
 class RAGConfig:
@@ -26,6 +33,13 @@ class RAGConfig:
     list_top_k: int = 5
     # 每一路（向量 / BM25）召回的候选块数
     candidate_k: int = 20
+
+    # 重排配置：RRF 之后用 Cross-Encoder 精排前 rerank_candidates 个块
+    # 候选数取值依据见 eval/rerank_sweep.md（CPU 上 5 个候选效果最好、耗时约 0.8 秒）
+    use_rerank: bool = True
+    rerank_model: str = "BAAI/bge-reranker-base"
+    rerank_candidates: int = 5
+    rerank_max_length: int = 256
 
     # 生成配置
     temperature: float = 0.1
