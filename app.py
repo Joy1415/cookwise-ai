@@ -2,9 +2,13 @@
 CookWise AI - Streamlit 可视化交互入口
 """
 
+import logging
+
 import streamlit as st
 
 from main import RecipeRAGSystem
+
+logger = logging.getLogger(__name__)
 
 st.set_page_config(
     page_title="CookWise AI 智能烹饪助手",
@@ -37,15 +41,17 @@ def render_details(details: dict, sources: list):
     with st.expander("🔍 检索详情", expanded=False):
         st.markdown("**1. 查询分析**（单次 LLM 调用完成追问补全、纠错、路由、改写和过滤条件提取）")
         st.markdown(
-            "\n".join([
-                f"- 原始问题：{details['question']}",
-                f"- 补全 / 纠错后：{details['corrected_query']}",
-                f"- 检索查询：{details['rewritten_query']}",
-                f"- 查询类型：{ROUTE_LABELS.get(details['route'], details['route'])}",
-                f"- 过滤条件：{details['filters'] or '无'}",
-                f"- 重排：{'已启用' if details['reranked'] else '未启用'}"
-                + ("；⚠️ 结构化分析失败，已降级" if details["degraded"] else ""),
-            ])
+            "\n".join(
+                [
+                    f"- 原始问题：{details['question']}",
+                    f"- 补全 / 纠错后：{details['corrected_query']}",
+                    f"- 检索查询：{details['rewritten_query']}",
+                    f"- 查询类型：{ROUTE_LABELS.get(details['route'], details['route'])}",
+                    f"- 过滤条件：{details['filters'] or '无'}",
+                    f"- 重排：{'已启用' if details['reranked'] else '未启用'}"
+                    + ("；⚠️ 结构化分析失败，已降级" if details["degraded"] else ""),
+                ]
+            )
         )
 
         ranking = details.get("ranking") or []
@@ -81,6 +87,7 @@ with st.spinner("正在初始化食谱知识库，请稍候..."):
     try:
         rag = load_rag_system()
     except Exception as exc:
+        logger.exception("系统初始化失败")
         st.error(f"系统初始化失败：{exc}")
         st.info("请确认已在项目根目录创建 `.env` 文件并配置 `DEEPSEEK_API_KEY`，且 `data/cook/` 目录存在食谱数据。")
         st.stop()
@@ -123,15 +130,14 @@ if prompt := st.chat_input("输入你想吃的菜品、分类或难度，例如�
 
     with st.chat_message("assistant"):
         try:
-            result, sources, analysis = rag.ask_question(
-                prompt, stream=True, return_sources=True, history=history
-            )
+            result, sources, analysis = rag.ask_question(prompt, stream=True, return_sources=True, history=history)
             if isinstance(result, str):
                 st.markdown(result)
                 answer = result
             else:
                 answer = st.write_stream(result)
         except Exception as exc:
+            logger.exception("回答失败")
             st.error(f"回答失败：{exc}")
             st.stop()
 
@@ -140,9 +146,11 @@ if prompt := st.chat_input("输入你想吃的菜品、分类或难度，例如�
         if show_details:
             render_details(details, sources)
 
-    st.session_state.messages.append({
-        "role": "assistant",
-        "content": answer,
-        "details": details,
-        "sources": sources,
-    })
+    st.session_state.messages.append(
+        {
+            "role": "assistant",
+            "content": answer,
+            "details": details,
+            "sources": sources,
+        }
+    )

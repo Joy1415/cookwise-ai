@@ -4,7 +4,7 @@
 
 import logging
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import jieba
 from langchain_community.vectorstores import FAISS
@@ -15,21 +15,58 @@ logger = logging.getLogger(__name__)
 
 # 问句里的高频虚词。不去掉的话，正文里恰好多次出现“怎么”“做”的食谱会靠这些词拿高分
 STOPWORDS = {
-    "的", "了", "吗", "呢", "吧", "啊", "和", "与", "或", "是", "在", "有", "我", "你", "要", "想",
-    "怎么", "怎样", "如何", "什么", "哪些", "哪个", "可以", "能", "一下", "一些", "一个", "几个",
-    "做", "做法", "好吃", "需要", "步骤", "方法", "多久", "点", "用", "来", "吃",
+    "的",
+    "了",
+    "吗",
+    "呢",
+    "吧",
+    "啊",
+    "和",
+    "与",
+    "或",
+    "是",
+    "在",
+    "有",
+    "我",
+    "你",
+    "要",
+    "想",
+    "怎么",
+    "怎样",
+    "如何",
+    "什么",
+    "哪些",
+    "哪个",
+    "可以",
+    "能",
+    "一下",
+    "一些",
+    "一个",
+    "几个",
+    "做",
+    "做法",
+    "好吃",
+    "需要",
+    "步骤",
+    "方法",
+    "多久",
+    "点",
+    "用",
+    "来",
+    "吃",
 }
 
 
-def tokenize(text: str) -> List[str]:
+def tokenize(text: str) -> list[str]:
     """jieba 分词 + 去停用词 + 去标点空白"""
     return [
-        token for token in jieba.lcut(text)
+        token
+        for token in jieba.lcut(text)
         if token.strip() and token not in STOPWORDS and not re.fullmatch(r"[\W_]+", token)
     ]
 
 
-def matches_filters(metadata: Dict[str, Any], filters: Dict[str, Any]) -> bool:
+def matches_filters(metadata: dict[str, Any], filters: dict[str, Any]) -> bool:
     """元数据是否满足全部过滤条件；条件值可以是单个值或候选值列表。"""
     for key, value in filters.items():
         allowed = value if isinstance(value, (list, tuple, set)) else [value]
@@ -44,7 +81,7 @@ class RetrievalOptimizationModule:
     def __init__(
         self,
         vectorstore: FAISS,
-        chunks: List[Document],
+        chunks: list[Document],
         candidate_k: int = 20,
         reranker=None,
         rerank_candidates: int = 30,
@@ -76,7 +113,7 @@ class RetrievalOptimizationModule:
 
         logger.info("检索器设置完成")
 
-    def vector_search(self, query: str, filters: Optional[Dict[str, Any]] = None, k: Optional[int] = None) -> List[Document]:
+    def vector_search(self, query: str, filters: dict[str, Any] | None = None, k: int | None = None) -> list[Document]:
         """
         向量检索（带元数据前过滤）。
 
@@ -95,7 +132,7 @@ class RetrievalOptimizationModule:
             fetch_k=self.vectorstore.index.ntotal,
         )
 
-    def bm25_search(self, query: str, filters: Optional[Dict[str, Any]] = None, k: Optional[int] = None) -> List[Document]:
+    def bm25_search(self, query: str, filters: dict[str, Any] | None = None, k: int | None = None) -> list[Document]:
         """
         BM25 检索（带元数据前过滤）。
 
@@ -104,18 +141,19 @@ class RetrievalOptimizationModule:
         k = k or self.candidate_k
         scores = self.bm25.get_scores(tokenize(query))
         candidates = [
-            i for i, chunk in enumerate(self.chunks)
+            i
+            for i, chunk in enumerate(self.chunks)
             if scores[i] > 0 and (not filters or matches_filters(chunk.metadata, filters))
         ]
         candidates.sort(key=lambda i: scores[i], reverse=True)
         return [self.chunks[i] for i in candidates[:k]]
 
-    def hybrid_search(self, query: str, top_k: int = 3) -> List[Document]:
+    def hybrid_search(self, query: str, top_k: int = 3) -> list[Document]:
         """混合检索：兼容旧接口，内部走带排名的统一检索。"""
         docs, _ = self.search_with_ranking(query, {}, top_k)
         return docs
 
-    def metadata_filtered_search(self, query: str, filters: Dict[str, Any], top_k: int = 5) -> List[Document]:
+    def metadata_filtered_search(self, query: str, filters: dict[str, Any], top_k: int = 5) -> list[Document]:
         """带元数据过滤的检索：兼容旧接口。"""
         docs, _ = self.search_with_ranking(query, filters, top_k)
         return docs
@@ -123,11 +161,11 @@ class RetrievalOptimizationModule:
     def search_with_ranking(
         self,
         query: str,
-        filters: Optional[Dict[str, Any]],
+        filters: dict[str, Any] | None,
         top_k: int,
         diverse: bool = False,
         use_rerank: bool = True,
-    ) -> Tuple[List[Document], List[Dict[str, Any]]]:
+    ) -> tuple[list[Document], list[dict[str, Any]]]:
         """
         一次检索同时返回：
         1. 最终入选的文档块
@@ -148,9 +186,9 @@ class RetrievalOptimizationModule:
         if use_rerank and self.reranker is not None and ranked:
             ranked = self._apply_rerank(query, ranked)
 
-        selected: List[Document] = []
+        selected: list[Document] = []
         selected_parents = set()
-        ranking: List[Dict[str, Any]] = []
+        ranking: list[dict[str, Any]] = []
 
         for doc in ranked:
             meta = doc.metadata
@@ -166,48 +204,54 @@ class RetrievalOptimizationModule:
                 selected_parents.add(parent_id)
 
             section = meta.get("三级标题") or meta.get("二级标题") or "概述"
-            ranking.append({
-                "dish": meta.get("dish_name", "未知菜品"),
-                "section": section,
-                "vector_rank": meta.get("vector_rank"),
-                "bm25_rank": meta.get("bm25_rank"),
-                "score": meta.get("rrf_score", 0.0),
-                "rerank_score": meta.get("rerank_score"),
-                "outcome": outcome,
-            })
+            ranking.append(
+                {
+                    "dish": meta.get("dish_name", "未知菜品"),
+                    "section": section,
+                    "vector_rank": meta.get("vector_rank"),
+                    "bm25_rank": meta.get("bm25_rank"),
+                    "score": meta.get("rrf_score", 0.0),
+                    "rerank_score": meta.get("rerank_score"),
+                    "outcome": outcome,
+                }
+            )
 
         return selected, ranking
 
-    def _apply_rerank(self, query: str, docs: List[Document]) -> List[Document]:
+    def _apply_rerank(self, query: str, docs: list[Document]) -> list[Document]:
         """用 Cross-Encoder 对 RRF 前 N 个候选精排，其余保持 RRF 顺序排在后面。"""
-        head, tail = docs[:self.rerank_candidates], docs[self.rerank_candidates:]
+        head, tail = docs[: self.rerank_candidates], docs[self.rerank_candidates :]
         scores = self.reranker.rerank(query, head)
         rescored = [
             doc.model_copy(update={"metadata": {**doc.metadata, "rerank_score": float(score)}})
-            for doc, score in zip(head, scores)
+            for doc, score in zip(head, scores, strict=True)
         ]
         rescored.sort(key=lambda d: d.metadata["rerank_score"], reverse=True)
         return rescored + tail
 
-    def _rrf_rerank(self, vector_docs: List[Document], bm25_docs: List[Document], k: int = 60) -> List[Document]:
+    def _rrf_rerank(self, vector_docs: list[Document], bm25_docs: list[Document], k: int = 60) -> list[Document]:
         """
         使用 RRF 融合两路召回结果：score = Σ 1 / (k + 名次)。
 
         注意：不把分数写回原始 Document，避免污染被多个请求共享的检索结果。
         """
-        merged: Dict[str, Document] = {}
+        merged: dict[str, Document] = {}
 
         for channel, docs in (("vector_rank", vector_docs), ("bm25_rank", bm25_docs)):
             for rank, doc in enumerate(docs, 1):
                 meta = doc.metadata
                 key = meta.get("chunk_id") or doc.page_content
                 if key not in merged:
-                    merged[key] = doc.model_copy(update={"metadata": {
-                        **meta,
-                        "rrf_score": 0.0,
-                        "vector_rank": None,
-                        "bm25_rank": None,
-                    }})
+                    merged[key] = doc.model_copy(
+                        update={
+                            "metadata": {
+                                **meta,
+                                "rrf_score": 0.0,
+                                "vector_rank": None,
+                                "bm25_rank": None,
+                            }
+                        }
+                    )
                 result = merged[key].metadata
                 if result[channel] is None:
                     result[channel] = rank

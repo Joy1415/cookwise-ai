@@ -10,13 +10,16 @@ from rag_modules.retrieval_optimization import RetrievalOptimizationModule, matc
 
 
 def make_chunk(parent: str, index: int, content: str, **meta) -> Document:
-    return Document(page_content=content, metadata={
-        "chunk_id": f"{parent}_{index}",
-        "parent_id": parent,
-        "dish_name": parent,
-        "chunk_index": index,
-        **meta,
-    })
+    return Document(
+        page_content=content,
+        metadata={
+            "chunk_id": f"{parent}_{index}",
+            "parent_id": parent,
+            "dish_name": parent,
+            "chunk_index": index,
+            **meta,
+        },
+    )
 
 
 class FakeIndex:

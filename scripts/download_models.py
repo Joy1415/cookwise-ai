@@ -41,7 +41,10 @@ def download(repo: str):
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(dest.suffix + ".part")
-        with urllib.request.urlopen(FILE_URL.format(repo=repo, path=info["Path"]), timeout=60) as resp, open(tmp, "wb") as f:
+        with (
+            urllib.request.urlopen(FILE_URL.format(repo=repo, path=info["Path"]), timeout=60) as resp,
+            open(tmp, "wb") as f,
+        ):
             done = 0
             while chunk := resp.read(1 << 20):
                 f.write(chunk)

@@ -64,7 +64,7 @@ emb = HuggingFaceEmbeddings(
 
 
 def dot(a, b):
-    return sum(x * y for x, y in zip(a, b))
+    return sum(x * y for x, y in zip(a, b, strict=True))
 
 
 q = emb.embed_query("包菜怎么炒")
@@ -178,7 +178,11 @@ print("diverse=True:", [c.metadata["dish_name"] for c in diverse_chunks])
 
 # %%
 query, filters = "推荐几个简单的菜", {"category": "水产", "difficulty": "简单"}
-post = [c for c in retrieval.vector_search(query, k=5) if c.metadata["category"] == "水产" and c.metadata["difficulty"] == "简单"]
+post = [
+    c
+    for c in retrieval.vector_search(query, k=5)
+    if c.metadata["category"] == "水产" and c.metadata["difficulty"] == "简单"
+]
 pre = retrieval.vector_search(query, filters, k=5)
 print("后过滤剩下:", [c.metadata["dish_name"] for c in post])
 print("前过滤结果:", [c.metadata["dish_name"] for c in pre])

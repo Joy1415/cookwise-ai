@@ -2,59 +2,61 @@
 数据准备模块
 """
 
-import logging
 import hashlib
+import logging
 import re
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import Any, ClassVar
 
-from langchain_text_splitters import MarkdownHeaderTextSplitter
 from langchain_core.documents import Document
+from langchain_text_splitters import MarkdownHeaderTextSplitter
 
 logger = logging.getLogger(__name__)
 
+
 class DataPreparationModule:
     """数据准备模块 - 负责数据加载、清洗和预处理"""
+
     # 统一维护的分类与难度配置，供外部复用，避免关键词重复定义
-    CATEGORY_MAPPING = {
-        'meat_dish': '荤菜',
-        'vegetable_dish': '素菜',
-        'soup': '汤品',
-        'dessert': '甜品',
-        'breakfast': '早餐',
-        'staple': '主食',
-        'aquatic': '水产',
-        'condiment': '调料',
-        'drink': '饮品',
-        'semi-finished': '半成品',
+    CATEGORY_MAPPING: ClassVar[dict[str, str]] = {
+        "meat_dish": "荤菜",
+        "vegetable_dish": "素菜",
+        "soup": "汤品",
+        "dessert": "甜品",
+        "breakfast": "早餐",
+        "staple": "主食",
+        "aquatic": "水产",
+        "condiment": "调料",
+        "drink": "饮品",
+        "semi-finished": "半成品",
     }
     # 用 dict.fromkeys 去重并保持顺序；set 的顺序每次运行都可能不同，会让 prompt 不稳定
-    CATEGORY_LABELS = list(dict.fromkeys(CATEGORY_MAPPING.values()))
+    CATEGORY_LABELS: ClassVar[list[str]] = list(dict.fromkeys(CATEGORY_MAPPING.values()))
     # 不是真实食谱的目录（HowToCook 的示例模板）
-    EXCLUDED_DIRS = {'template'}
-    DIFFICULTY_LABELS = ['非常简单', '简单', '中等', '困难', '非常困难']
-    
+    EXCLUDED_DIRS: ClassVar[set[str]] = {"template"}
+    DIFFICULTY_LABELS: ClassVar[list[str]] = ["非常简单", "简单", "中等", "困难", "非常困难"]
+
     def __init__(self, data_path: str):
         """
         初始化数据准备模块
-        
+
         Args:
             data_path: 数据文件夹路径
         """
         self.data_path = data_path
-        self.documents: List[Document] = []  # 父文档（完整食谱）
-        self.chunks: List[Document] = []     # 子文档（按标题分割的小块）
-        self.parent_child_map: Dict[str, str] = {}  # 子块ID -> 父文档ID的映射
-    
-    def load_documents(self) -> List[Document]:
+        self.documents: list[Document] = []  # 父文档（完整食谱）
+        self.chunks: list[Document] = []  # 子文档（按标题分割的小块）
+        self.parent_child_map: dict[str, str] = {}  # 子块ID -> 父文档ID的映射
+
+    def load_documents(self) -> list[Document]:
         """
         加载文档数据
-        
+
         Returns:
             加载的文档列表
         """
         logger.info(f"正在从 {self.data_path} 加载文档...")
-        
+
         # 直接读取Markdown文件以保持原始格式
         documents = []
         data_path_obj = Path(self.data_path)
@@ -64,14 +66,14 @@ class DataPreparationModule:
                 continue
             try:
                 # 直接读取文件内容，保持Markdown格式
-                with open(md_file, 'r', encoding='utf-8') as f:
+                with open(md_file, encoding="utf-8") as f:
                     content = f.read()
 
                 # 为每个父文档分配确定性的唯一ID（基于数据根目录的相对路径）
                 try:
                     data_root = Path(self.data_path).resolve()
                     relative_path = Path(md_file).resolve().relative_to(data_root).as_posix()
-                except Exception:
+                except ValueError:
                     relative_path = Path(md_file).as_posix()
                 parent_id = hashlib.md5(relative_path.encode("utf-8")).hexdigest()
 
@@ -81,63 +83,63 @@ class DataPreparationModule:
                     metadata={
                         "source": str(md_file),
                         "parent_id": parent_id,
-                        "doc_type": "parent"  # 标记为父文档
-                    }
+                        "doc_type": "parent",  # 标记为父文档
+                    },
                 )
                 documents.append(doc)
 
-            except Exception as e:
+            except (OSError, UnicodeDecodeError) as e:
                 logger.warning(f"读取文件 {md_file} 失败: {e}")
-        
+
         # 增强文档元数据
         for doc in documents:
             self._enhance_metadata(doc)
-        
+
         self.documents = documents
         logger.info(f"成功加载 {len(documents)} 个文档")
         return documents
-    
+
     def _enhance_metadata(self, doc: Document):
         """
         增强文档元数据
-        
+
         Args:
             doc: 需要增强元数据的文档
         """
-        file_path = Path(doc.metadata.get('source', ''))
+        file_path = Path(doc.metadata.get("source", ""))
         path_parts = file_path.parts
-        
+
         # 提取菜品分类
-        doc.metadata['category'] = '其他'
+        doc.metadata["category"] = "其他"
         for key, value in self.CATEGORY_MAPPING.items():
             if key in path_parts:
-                doc.metadata['category'] = value
+                doc.metadata["category"] = value
                 break
-        
+
         # 提取菜品名称
-        doc.metadata['dish_name'] = file_path.stem
+        doc.metadata["dish_name"] = file_path.stem
 
         # 分析难度等级（使用正则精确匹配连续星号数量）
         content = doc.page_content
-        star_match = re.search(r'★+', content)
+        star_match = re.search(r"★+", content)
         if star_match:
             star_count = len(star_match.group())
-            difficulty_map = {5: '非常困难', 4: '困难', 3: '中等', 2: '简单', 1: '非常简单'}
-            doc.metadata['difficulty'] = difficulty_map.get(star_count, '未知')
+            difficulty_map = {5: "非常困难", 4: "困难", 3: "中等", 2: "简单", 1: "非常简单"}
+            doc.metadata["difficulty"] = difficulty_map.get(star_count, "未知")
         else:
-            doc.metadata['difficulty'] = '未知'
+            doc.metadata["difficulty"] = "未知"
 
     @classmethod
-    def get_supported_categories(cls) -> List[str]:
+    def get_supported_categories(cls) -> list[str]:
         """对外提供支持的分类标签列表"""
         return cls.CATEGORY_LABELS
 
     @classmethod
-    def get_supported_difficulties(cls) -> List[str]:
+    def get_supported_difficulties(cls) -> list[str]:
         """对外提供支持的难度标签列表"""
         return cls.DIFFICULTY_LABELS
-    
-    def chunk_documents(self) -> List[Document]:
+
+    def chunk_documents(self) -> list[Document]:
         """
         Markdown结构感知分块
 
@@ -154,14 +156,14 @@ class DataPreparationModule:
 
         # 为每个chunk添加基础元数据
         for i, chunk in enumerate(chunks):
-            chunk.metadata['batch_index'] = i  # 在当前批次中的索引
-            chunk.metadata['chunk_size'] = len(chunk.page_content)
+            chunk.metadata["batch_index"] = i  # 在当前批次中的索引
+            chunk.metadata["chunk_size"] = len(chunk.page_content)
 
         self.chunks = chunks
         logger.info(f"Markdown分块完成，共生成 {len(chunks)} 个chunk")
         return chunks
 
-    def _markdown_header_split(self) -> List[Document]:
+    def _markdown_header_split(self) -> list[Document]:
         """
         使用Markdown标题分割器进行结构化分割
 
@@ -170,15 +172,15 @@ class DataPreparationModule:
         """
         # 定义要分割的标题层级
         headers_to_split_on = [
-            ("#", "主标题"),      # 菜品名称
-            ("##", "二级标题"),   # 必备原料、计算、操作等
-            ("###", "三级标题")   # 简易版本、复杂版本等
+            ("#", "主标题"),  # 菜品名称
+            ("##", "二级标题"),  # 必备原料、计算、操作等
+            ("###", "三级标题"),  # 简易版本、复杂版本等
         ]
 
         # 创建Markdown分割器
         markdown_splitter = MarkdownHeaderTextSplitter(
             headers_to_split_on=headers_to_split_on,
-            strip_headers=False  # 保留标题，便于理解上下文
+            strip_headers=False,  # 保留标题，便于理解上下文
         )
 
         all_chunks = []
@@ -203,12 +205,14 @@ class DataPreparationModule:
 
                     # 合并原文档元数据和新的标题元数据
                     chunk.metadata.update(doc.metadata)
-                    chunk.metadata.update({
-                        "chunk_id": child_id,
-                        "parent_id": parent_id,
-                        "doc_type": "child",  # 标记为子文档
-                        "chunk_index": i      # 在父文档中的位置
-                    })
+                    chunk.metadata.update(
+                        {
+                            "chunk_id": child_id,
+                            "parent_id": parent_id,
+                            "doc_type": "child",  # 标记为子文档
+                            "chunk_index": i,  # 在父文档中的位置
+                        }
+                    )
 
                     # 建立父子映射关系
                     self.parent_child_map[child_id] = parent_id
@@ -216,44 +220,47 @@ class DataPreparationModule:
                 all_chunks.extend(md_chunks)
 
             except Exception as e:
-                logger.warning(f"文档 {doc.metadata.get('source', '未知')} Markdown分割失败: {e}")
+                logger.warning(f"文档 {doc.metadata.get('source', '未知')} Markdown分割失败: {e}", exc_info=True)
                 # 如果Markdown分割失败，将整个文档作为一个chunk
-                fallback = Document(page_content=doc.page_content, metadata={
-                    **doc.metadata,
-                    "chunk_id": f"{doc.metadata['parent_id']}_0",
-                    "doc_type": "child",
-                    "chunk_index": 0,
-                })
+                fallback = Document(
+                    page_content=doc.page_content,
+                    metadata={
+                        **doc.metadata,
+                        "chunk_id": f"{doc.metadata['parent_id']}_0",
+                        "doc_type": "child",
+                        "chunk_index": 0,
+                    },
+                )
                 all_chunks.append(fallback)
 
         logger.info(f"Markdown结构分割完成，生成 {len(all_chunks)} 个结构化块")
         return all_chunks
 
-    def filter_documents_by_category(self, category: str) -> List[Document]:
+    def filter_documents_by_category(self, category: str) -> list[Document]:
         """
         按分类过滤文档
-        
+
         Args:
             category: 菜品分类
-            
+
         Returns:
             过滤后的文档列表
         """
-        return [doc for doc in self.documents if doc.metadata.get('category') == category]
-    
-    def filter_documents_by_difficulty(self, difficulty: str) -> List[Document]:
+        return [doc for doc in self.documents if doc.metadata.get("category") == category]
+
+    def filter_documents_by_difficulty(self, difficulty: str) -> list[Document]:
         """
         按难度过滤文档
-        
+
         Args:
             difficulty: 难度等级
-            
+
         Returns:
             过滤后的文档列表
         """
-        return [doc for doc in self.documents if doc.metadata.get('difficulty') == difficulty]
-    
-    def get_statistics(self) -> Dict[str, Any]:
+        return [doc for doc in self.documents if doc.metadata.get("difficulty") == difficulty]
+
+    def get_statistics(self) -> dict[str, Any]:
         """
         获取数据统计信息
 
@@ -263,51 +270,55 @@ class DataPreparationModule:
         if not self.documents:
             return {}
 
-        categories = {}
-        difficulties = {}
+        categories: dict[str, int] = {}
+        difficulties: dict[str, int] = {}
 
         for doc in self.documents:
             # 统计分类
-            category = doc.metadata.get('category', '未知')
+            category = doc.metadata.get("category", "未知")
             categories[category] = categories.get(category, 0) + 1
 
             # 统计难度
-            difficulty = doc.metadata.get('difficulty', '未知')
+            difficulty = doc.metadata.get("difficulty", "未知")
             difficulties[difficulty] = difficulties.get(difficulty, 0) + 1
 
         return {
-            'total_documents': len(self.documents),
-            'total_chunks': len(self.chunks),
-            'categories': categories,
-            'difficulties': difficulties,
-            'avg_chunk_size': sum(chunk.metadata.get('chunk_size', 0) for chunk in self.chunks) / len(self.chunks) if self.chunks else 0
+            "total_documents": len(self.documents),
+            "total_chunks": len(self.chunks),
+            "categories": categories,
+            "difficulties": difficulties,
+            "avg_chunk_size": sum(chunk.metadata.get("chunk_size", 0) for chunk in self.chunks) / len(self.chunks)
+            if self.chunks
+            else 0,
         }
-    
+
     def export_metadata(self, output_path: str):
         """
         导出元数据到JSON文件
-        
+
         Args:
             output_path: 输出文件路径
         """
         import json
-        
+
         metadata_list = []
         for doc in self.documents:
-            metadata_list.append({
-                'source': doc.metadata.get('source'),
-                'dish_name': doc.metadata.get('dish_name'),
-                'category': doc.metadata.get('category'),
-                'difficulty': doc.metadata.get('difficulty'),
-                'content_length': len(doc.page_content)
-            })
-        
-        with open(output_path, 'w', encoding='utf-8') as f:
+            metadata_list.append(
+                {
+                    "source": doc.metadata.get("source"),
+                    "dish_name": doc.metadata.get("dish_name"),
+                    "category": doc.metadata.get("category"),
+                    "difficulty": doc.metadata.get("difficulty"),
+                    "content_length": len(doc.page_content),
+                }
+            )
+
+        with open(output_path, "w", encoding="utf-8") as f:
             json.dump(metadata_list, f, ensure_ascii=False, indent=2)
-        
+
         logger.info(f"元数据已导出到: {output_path}")
 
-    def get_parent_documents(self, child_chunks: List[Document]) -> List[Document]:
+    def get_parent_documents(self, child_chunks: list[Document]) -> list[Document]:
         """
         根据子块获取对应的父文档（智能去重）
 
@@ -318,8 +329,8 @@ class DataPreparationModule:
             对应的父文档列表（去重，按相关性排序）
         """
         # 统计每个父文档被匹配的次数（相关性指标）
-        parent_relevance = {}
-        parent_docs_map = {}
+        parent_relevance: dict[str, int] = {}
+        parent_docs_map: dict[str, Document] = {}
 
         # 收集所有相关的父文档ID和相关性分数
         for chunk in child_chunks:
@@ -336,9 +347,7 @@ class DataPreparationModule:
                             break
 
         # 按相关性排序（匹配次数多的排在前面）
-        sorted_parent_ids = sorted(parent_relevance.keys(),
-                                 key=lambda x: parent_relevance[x],
-                                 reverse=True)
+        sorted_parent_ids = sorted(parent_relevance.keys(), key=lambda x: parent_relevance[x], reverse=True)
 
         # 构建去重后的父文档列表
         parent_docs = []
@@ -349,8 +358,8 @@ class DataPreparationModule:
         # 收集父文档名称和相关性信息用于日志
         parent_info = []
         for doc in parent_docs:
-            dish_name = doc.metadata.get('dish_name', '未知菜品')
-            parent_id = doc.metadata.get('parent_id')
+            dish_name = doc.metadata.get("dish_name", "未知菜品")
+            parent_id = doc.metadata.get("parent_id", "")
             relevance_count = parent_relevance.get(parent_id, 0)
             parent_info.append(f"{dish_name}({relevance_count}块)")
 

@@ -13,9 +13,10 @@ CookWise AI - FastAPI 后端
 
 import json
 import logging
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Dict, Iterator, List, Literal, Optional
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
@@ -33,10 +34,10 @@ class Message(BaseModel):
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
-    history: List[Message] = Field(default_factory=list)
+    history: list[Message] = Field(default_factory=list)
 
 
-def _sse(event: str, data: Dict) -> str:
+def _sse(event: str, data: dict) -> str:
     """
     SSE 报文格式：每条消息由若干 “字段: 值” 行组成，以空行结尾。
     浏览器 EventSource / fetch 读到空行就认为一条消息结束。
@@ -44,7 +45,7 @@ def _sse(event: str, data: Dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-def _public_analysis(analysis: Dict, sources: List[Dict]) -> Dict:
+def _public_analysis(analysis: dict, sources: list[dict]) -> dict:
     """去掉不可序列化的 stats 对象，只返回前端需要的字段"""
     return {
         "corrected_query": analysis["corrected_query"],
@@ -68,6 +69,7 @@ def create_app(rag=None) -> FastAPI:
     async def lifespan(app: FastAPI):
         if app.state.rag is None:
             from main import RecipeRAGSystem
+
             system = RecipeRAGSystem()
             system.initialize_system()
             system.build_knowledge_base()
@@ -77,7 +79,7 @@ def create_app(rag=None) -> FastAPI:
     app = FastAPI(title="CookWise AI", version="1.1.0", lifespan=lifespan)
     app.state.rag = rag
 
-    def _history(req: AskRequest) -> List[Dict[str, str]]:
+    def _history(req: AskRequest) -> list[dict[str, str]]:
         return [m.model_dump() for m in req.history]
 
     @app.get("/health")
@@ -94,7 +96,7 @@ def create_app(rag=None) -> FastAPI:
             )
         except Exception as exc:
             logger.exception("问答失败")
-            raise HTTPException(status_code=500, detail=str(exc))
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
         return {
             "answer": answer,
             **_public_analysis(analysis, sources),
@@ -112,7 +114,7 @@ def create_app(rag=None) -> FastAPI:
                 yield _sse("analysis", _public_analysis(analysis, sources))
 
                 parts = []
-                for text in ([result] if isinstance(result, str) else result):
+                for text in [result] if isinstance(result, str) else result:
                     parts.append(text)
                     yield _sse("token", {"text": text})
 

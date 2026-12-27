@@ -9,7 +9,6 @@ Cross-Encoder 把“问题 + 文档”拼成一条输入一起编码，模型能
 """
 
 import logging
-from typing import List
 
 from langchain_core.documents import Document
 from sentence_transformers import CrossEncoder
@@ -38,7 +37,7 @@ class CrossEncoderReranker:
         dish = doc.metadata.get("dish_name", "")
         return f"{dish}\n{doc.page_content}" if dish else doc.page_content
 
-    def rerank(self, query: str, docs: List[Document]) -> List[float]:
+    def rerank(self, query: str, docs: list[Document]) -> list[float]:
         """返回每个文档与查询的相关性分数（越大越相关），顺序与输入一致"""
         if not docs:
             return []

@@ -19,8 +19,8 @@ import json
 import sys
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Dict, List
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -35,17 +35,17 @@ RESULTS = Path(__file__).with_name("results.md")
 KS = (1, 3, 5)
 
 
-def load_samples(path: Path) -> List[dict]:
+def load_samples(path: Path) -> list[dict]:
     with open(path, encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
 
 
-def to_dish_ranking(docs: List[Document]) -> List[str]:
+def to_dish_ranking(docs: list[Document]) -> list[str]:
     """块列表 → 按首次出现顺序去重的菜品列表"""
     return list(dict.fromkeys(doc.metadata.get("dish_name") for doc in docs))
 
 
-def score_sample(ranked: List[str], relevant: set) -> Dict[str, float]:
+def score_sample(ranked: list[str], relevant: set) -> dict[str, float]:
     result = {}
     for k in KS:
         hits = relevant.intersection(ranked[:k])
@@ -56,7 +56,7 @@ def score_sample(ranked: List[str], relevant: set) -> Dict[str, float]:
     return result
 
 
-def evaluate(search: Callable[[str], List[Document]], samples: List[dict]) -> dict:
+def evaluate(search: Callable[[str], list[Document]], samples: list[dict]) -> dict:
     totals = defaultdict(float)
     by_type = defaultdict(lambda: defaultdict(float))
     type_counts = defaultdict(int)
@@ -77,8 +77,7 @@ def evaluate(search: Callable[[str], List[Document]], samples: List[dict]) -> di
     return {
         "metrics": {name: value / n for name, value in totals.items()},
         "by_type": {
-            t: {name: value / type_counts[t] for name, value in metrics.items()}
-            for t, metrics in by_type.items()
+            t: {name: value / type_counts[t] for name, value in metrics.items()} for t, metrics in by_type.items()
         },
         "latency_ms": (time.perf_counter() - start) / n * 1000,
         "misses": misses,
@@ -101,6 +100,7 @@ def build_retrieval(with_rerank: bool, rerank_candidates: int, rerank_max_length
     reranker = None
     if with_rerank:
         from rag_modules.reranker import CrossEncoderReranker
+
         reranker = CrossEncoderReranker(resolve_model(config.rerank_model), max_length=rerank_max_length)
 
     return RetrievalOptimizationModule(
@@ -112,7 +112,7 @@ def build_retrieval(with_rerank: bool, rerank_candidates: int, rerank_max_length
     )
 
 
-def run_sweep(retrieval: RetrievalOptimizationModule, samples: List[dict]):
+def run_sweep(retrieval: RetrievalOptimizationModule, samples: list[dict]):
     """重排候选数越多越可能把正确答案捞上来，但耗时线性增长；扫一遍找性价比最高的点"""
     lines = [
         "| 重排候选数 | HitRate@3 | Recall@3 | MRR | 平均耗时(ms) |",
@@ -121,7 +121,7 @@ def run_sweep(retrieval: RetrievalOptimizationModule, samples: List[dict]):
     for n in (0, 5, 10, 15, 20, 30):
         retrieval.rerank_candidates = n
         res = evaluate(
-            lambda q: retrieval.search_with_ranking(q, {}, top_k=max(KS), diverse=True, use_rerank=n > 0)[0],
+            lambda q, n=n: retrieval.search_with_ranking(q, {}, top_k=max(KS), diverse=True, use_rerank=n > 0)[0],
             samples,
         )
         m = res["metrics"]
@@ -135,12 +135,13 @@ def run_sweep(retrieval: RetrievalOptimizationModule, samples: List[dict]):
 def main():
     parser = argparse.ArgumentParser(description="检索方案对比评测")
     parser.add_argument("--no-rerank", action="store_true", help="跳过 Cross-Encoder 重排方案")
-    parser.add_argument("--rerank-candidates", type=int, default=DEFAULT_CONFIG.rerank_candidates,
-                        help="对 RRF 前多少个块做重排")
-    parser.add_argument("--rerank-max-length", type=int, default=DEFAULT_CONFIG.rerank_max_length,
-                        help="重排输入的最大 token 数")
-    parser.add_argument("--sweep", action="store_true",
-                        help="扫描不同的重排候选数，输出效果与耗时的权衡表")
+    parser.add_argument(
+        "--rerank-candidates", type=int, default=DEFAULT_CONFIG.rerank_candidates, help="对 RRF 前多少个块做重排"
+    )
+    parser.add_argument(
+        "--rerank-max-length", type=int, default=DEFAULT_CONFIG.rerank_max_length, help="重排输入的最大 token 数"
+    )
+    parser.add_argument("--sweep", action="store_true", help="扫描不同的重排候选数，输出效果与耗时的权衡表")
     args = parser.parse_args()
 
     samples = load_samples(DATASET)
@@ -151,7 +152,7 @@ def main():
         return
     depth = max(KS)
 
-    def hybrid(query: str, use_rerank: bool) -> List[Document]:
+    def hybrid(query: str, use_rerank: bool) -> list[Document]:
         docs, _ = retrieval.search_with_ranking(query, {}, top_k=depth, diverse=True, use_rerank=use_rerank)
         return docs
 
@@ -167,7 +168,7 @@ def main():
 
     metric_names = [f"HitRate@{k}" for k in KS] + [f"Recall@{k}" for k in KS] + ["MRR"]
     lines = [
-        f"# 检索评测结果\n",
+        "# 检索评测结果\n",
         f"标注集：`{DATASET.name}`，共 {len(samples)} 条；评测粒度为菜品。\n",
         "| 方案 | " + " | ".join(metric_names) + " | 平均耗时(ms) |",
         "|" + "---|" * (len(metric_names) + 2),

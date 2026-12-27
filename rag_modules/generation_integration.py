@@ -5,14 +5,15 @@
 import logging
 import os
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Literal, Optional
+from typing import Any, Literal
 
 from langchain_core.documents import Document
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 logger = logging.getLogger(__name__)
 
@@ -25,15 +26,15 @@ class QueryAnalysis(BaseModel):
     standalone_query: str = Field(description="结合对话历史补全指代、纠正错别字后的完整问题")
     route: Route = Field(default="general", description="查询类型")
     search_query: str = Field(description="用于检索食谱的查询语句")
-    category: Optional[str] = Field(default=None, description="用户明确提到的菜品分类")
-    difficulty: Optional[str] = Field(default=None, description="用户明确提到的难度")
+    category: str | None = Field(default=None, description="用户明确提到的菜品分类")
+    difficulty: str | None = Field(default=None, description="用户明确提到的难度")
 
 
 class RequestStats:
     """记录一次问答中各阶段的耗时和 token 消耗"""
 
     def __init__(self):
-        self.stages: List[Dict[str, Any]] = []
+        self.stages: list[dict[str, Any]] = []
 
     @contextmanager
     def track(self, name: str):
@@ -46,12 +47,12 @@ class RequestStats:
             self.stages.append(record)
 
     @staticmethod
-    def add_usage(record: Dict[str, Any], usage: Optional[Dict[str, Any]]):
+    def add_usage(record: dict[str, Any], usage: dict[str, Any] | None):
         if usage:
             record["input_tokens"] += usage.get("input_tokens", 0)
             record["output_tokens"] += usage.get("output_tokens", 0)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "stages": list(self.stages),
             "total_seconds": round(sum(s["seconds"] for s in self.stages), 3),
@@ -184,7 +185,7 @@ class GenerationIntegrationModule:
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.max_context_length = max_context_length
-        self.llm = None
+        self.llm: ChatOpenAI
         self.setup_llm()
 
     def setup_llm(self):
@@ -199,8 +200,8 @@ class GenerationIntegrationModule:
         self.llm = ChatOpenAI(
             model=self.model_name,
             temperature=self.temperature,
-            max_tokens=self.max_tokens,
-            api_key=api_key,
+            max_completion_tokens=self.max_tokens,
+            api_key=SecretStr(api_key),
             base_url="https://api.deepseek.com",
             extra_body={"thinking": {"type": "disabled"}},
             # 流式输出时在最后一个分片里返回 token 用量
@@ -214,7 +215,7 @@ class GenerationIntegrationModule:
         logger.info("LLM初始化完成")
 
     @staticmethod
-    def _format_history(history: Optional[List[Dict[str, str]]], max_turns: int = 6) -> str:
+    def _format_history(history: list[dict[str, str]] | None, max_turns: int = 6) -> str:
         if not history:
             return "（无）"
         # 只取最近几条，避免上下文过长；助手回答通常很长，截断以节省 token
@@ -226,11 +227,11 @@ class GenerationIntegrationModule:
     def analyze_query(
         self,
         query: str,
-        categories: List[str],
-        difficulties: List[str],
-        history: Optional[List[Dict[str, str]]] = None,
-        stats: Optional[RequestStats] = None,
-    ) -> Dict[str, Any]:
+        categories: list[str],
+        difficulties: list[str],
+        history: list[dict[str, str]] | None = None,
+        stats: RequestStats | None = None,
+    ) -> dict[str, Any]:
         """
         联合查询分析（单次 LLM 调用）：追问补全 + 错别字纠错 + 路由 + 检索查询改写 + 元数据过滤提取。
 
@@ -242,18 +243,20 @@ class GenerationIntegrationModule:
         stats = stats or RequestStats()
         with stats.track("查询分析") as record:
             try:
-                result = self.analyzer.invoke({
-                    "query": query,
-                    "history": self._format_history(history),
-                    "categories": "、".join(categories),
-                    "difficulties": "、".join(difficulties),
-                })
+                result = self.analyzer.invoke(
+                    {
+                        "query": query,
+                        "history": self._format_history(history),
+                        "categories": "、".join(categories),
+                        "difficulties": "、".join(difficulties),
+                    }
+                )
                 RequestStats.add_usage(record, result["raw"].usage_metadata)
                 if result["parsing_error"] is not None:
                     raise result["parsing_error"]
                 parsed: QueryAnalysis = result["parsed"]
 
-                filters: Dict[str, str] = {}
+                filters: dict[str, str] = {}
                 if parsed.category in categories:
                     filters["category"] = parsed.category
                 if parsed.difficulty in difficulties:
@@ -268,7 +271,7 @@ class GenerationIntegrationModule:
                     "degraded": False,
                 }
             except Exception as exc:
-                logger.warning(f"联合查询分析失败，降级为普通路由: {exc}")
+                logger.warning(f"联合查询分析失败，降级为普通路由: {exc}", exc_info=True)
                 standalone = self.clarify_followup(query, history) if history else query
                 return {
                     "standalone_query": standalone,
@@ -278,7 +281,7 @@ class GenerationIntegrationModule:
                     "degraded": True,
                 }
 
-    def clarify_followup(self, question: str, history: List[Dict[str, str]]) -> str:
+    def clarify_followup(self, question: str, history: list[dict[str, str]]) -> str:
         """
         把依赖上文的追问，改写成可以单独检索的完整问题（联合分析失败时的降级路径）。
 
@@ -291,10 +294,12 @@ class GenerationIntegrationModule:
             return question
 
         chain = FOLLOWUP_PROMPT | self.llm | StrOutputParser()
-        rewritten = chain.invoke({
-            "history": self._format_history(history),
-            "question": question,
-        }).strip()
+        rewritten = chain.invoke(
+            {
+                "history": self._format_history(history),
+                "question": question,
+            }
+        ).strip()
 
         if rewritten and rewritten != question:
             logger.info("追问已补全: '%s' → '%s'", question, rewritten)
@@ -312,18 +317,18 @@ class GenerationIntegrationModule:
         result = chain.invoke({"query": query}).strip().lower()
         return result if result in ("list", "detail", "general") else "general"
 
-    def generate_list_answer(self, query: str, context_docs: List[Document]) -> str:
+    def generate_list_answer(self, query: str, context_docs: list[Document]) -> str:
         """
         生成列表式回答 - 适用于推荐类查询（不调用 LLM，直接列出菜名）
         """
-        dish_names = list(dict.fromkeys(doc.metadata.get('dish_name', '未知菜品') for doc in context_docs))
+        dish_names = list(dict.fromkeys(doc.metadata.get("dish_name", "未知菜品") for doc in context_docs))
         if not dish_names:
             return "抱歉，没有找到相关的菜品信息。"
         if len(dish_names) == 1:
             return f"为您推荐：{dish_names[0]}"
         return "为您推荐以下菜品：\n" + "\n".join(f"{i}. {name}" for i, name in enumerate(dish_names, 1))
 
-    def _answer_inputs(self, query: str, context_docs: List[Document], mode: str):
+    def _answer_inputs(self, query: str, context_docs: list[Document], mode: str):
         if mode not in ANSWER_PROMPTS:
             raise ValueError(f"未知的回答模式: {mode}")
         return ANSWER_PROMPTS[mode], {"question": query, "context": self._build_context(context_docs)}
@@ -331,9 +336,9 @@ class GenerationIntegrationModule:
     def generate_answer(
         self,
         query: str,
-        context_docs: List[Document],
+        context_docs: list[Document],
         mode: str = "basic",
-        stats: Optional[RequestStats] = None,
+        stats: RequestStats | None = None,
     ) -> str:
         """
         生成完整回答
@@ -351,9 +356,9 @@ class GenerationIntegrationModule:
     def stream_answer(
         self,
         query: str,
-        context_docs: List[Document],
+        context_docs: list[Document],
         mode: str = "basic",
-        stats: Optional[RequestStats] = None,
+        stats: RequestStats | None = None,
     ) -> Iterator[str]:
         """生成回答 - 流式输出，逐片 yield 文本；生成结束后把耗时和用量写入 stats"""
         prompt, inputs = self._answer_inputs(query, context_docs, mode)
@@ -364,7 +369,7 @@ class GenerationIntegrationModule:
                 if chunk.content:
                     yield chunk.content
 
-    def _build_context(self, docs: List[Document], max_length: Optional[int] = None) -> str:
+    def _build_context(self, docs: list[Document], max_length: int | None = None) -> str:
         """
         构建上下文字符串
 
@@ -379,17 +384,17 @@ class GenerationIntegrationModule:
             return "暂无相关食谱信息。"
 
         max_length = max_length or self.max_context_length
-        context_parts = []
+        context_parts: list[str] = []
         current_length = 0
 
         for i, doc in enumerate(docs, 1):
             # 添加元数据信息
             metadata_info = f"【食谱 {i}】"
-            if 'dish_name' in doc.metadata:
+            if "dish_name" in doc.metadata:
                 metadata_info += f" {doc.metadata['dish_name']}"
-            if 'category' in doc.metadata:
+            if "category" in doc.metadata:
                 metadata_info += f" | 分类: {doc.metadata['category']}"
-            if 'difficulty' in doc.metadata:
+            if "difficulty" in doc.metadata:
                 metadata_info += f" | 难度: {doc.metadata['difficulty']}"
 
             # 构建文档文本

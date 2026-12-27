@@ -2,32 +2,30 @@
 RAG系统主程序
 """
 
+import logging
 import os
 import sys
-import logging
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Dict, List, Optional
 
 # 添加模块路径
 sys.path.append(str(Path(__file__).parent))
 
 from dotenv import load_dotenv
+
 from config import DEFAULT_CONFIG, RAGConfig, resolve_model
 from rag_modules import (
     DataPreparationModule,
-    IndexConstructionModule,
-    RetrievalOptimizationModule,
     GenerationIntegrationModule,
+    IndexConstructionModule,
     RequestStats,
+    RetrievalOptimizationModule,
 )
 
 # 加载项目根目录下的环境变量
 load_dotenv(Path(__file__).resolve().parent / ".env", override=True)
 # 配置日志
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 NO_RESULT_ANSWER = "抱歉，没有找到相关的食谱信息。请尝试其他菜品名称或关键词。"
@@ -36,7 +34,7 @@ NO_RESULT_ANSWER = "抱歉，没有找到相关的食谱信息。请尝试其他
 class RecipeRAGSystem:
     """食谱RAG系统主类"""
 
-    def __init__(self, config: RAGConfig = None):
+    def __init__(self, config: RAGConfig | None = None):
         """
         初始化RAG系统
 
@@ -44,10 +42,10 @@ class RecipeRAGSystem:
             config: RAG系统配置，默认使用DEFAULT_CONFIG
         """
         self.config = config or DEFAULT_CONFIG
-        self.data_module = None
-        self.index_module = None
-        self.retrieval_module = None
-        self.generation_module = None
+        self.data_module: DataPreparationModule | None = None
+        self.index_module: IndexConstructionModule | None = None
+        self.retrieval_module: RetrievalOptimizationModule | None = None
+        self.generation_module: GenerationIntegrationModule | None = None
 
         # 检查数据路径
         if not Path(self.config.data_path).exists():
@@ -56,7 +54,7 @@ class RecipeRAGSystem:
         # 检查API密钥
         if not os.getenv("DEEPSEEK_API_KEY"):
             raise ValueError("请设置 DEEPSEEK_API_KEY 环境变量")
-    
+
     def initialize_system(self):
         """初始化所有模块"""
         print("🚀 正在初始化RAG系统...")
@@ -68,8 +66,7 @@ class RecipeRAGSystem:
         # 2. 初始化索引构建模块
         print("初始化索引构建模块...")
         self.index_module = IndexConstructionModule(
-            model_name=self.config.embedding_model,
-            index_save_path=self.config.index_save_path
+            model_name=self.config.embedding_model, index_save_path=self.config.index_save_path
         )
 
         # 3. 初始化生成集成模块
@@ -89,16 +86,19 @@ class RecipeRAGSystem:
             return None
         try:
             from rag_modules.reranker import CrossEncoderReranker
+
             return CrossEncoderReranker(
                 resolve_model(self.config.rerank_model),
                 max_length=self.config.rerank_max_length,
             )
         except Exception as exc:
-            logger.warning(f"重排模型加载失败，将跳过重排: {exc}")
+            logger.warning(f"重排模型加载失败，将跳过重排: {exc}", exc_info=True)
             return None
 
     def build_knowledge_base(self):
         """构建知识库"""
+        if self.data_module is None or self.index_module is None:
+            raise RuntimeError("请先调用 initialize_system()")
         print("\n正在构建知识库...")
 
         # 1. 加载文档并分块（很快；BM25 和父文档回溯本来就需要它们）
@@ -131,7 +131,7 @@ class RecipeRAGSystem:
 
         # 4. 显示统计信息
         stats = self.data_module.get_statistics()
-        print(f"\n📊 知识库统计:")
+        print("\n📊 知识库统计:")
         print(f"   文档总数: {stats['total_documents']}")
         print(f"   文本块数: {stats['total_chunks']}")
         print(f"   菜品分类: {list(stats['categories'].keys())}")
@@ -139,13 +139,13 @@ class RecipeRAGSystem:
         print(f"   重排模型: {self.config.rerank_model if self.retrieval_module.reranker else '未启用'}")
 
         print("✅ 知识库构建完成！")
-    
+
     def ask_question(
         self,
         question: str,
         stream: bool = False,
         return_sources: bool = False,
-        history: Optional[List[Dict[str, str]]] = None,
+        history: list[dict[str, str]] | None = None,
     ):
         """
         回答用户问题
@@ -161,9 +161,9 @@ class RecipeRAGSystem:
             return_sources=True 时返回 (回答, 参考食谱, 查询分析)。
             查询分析里的 stats 是 RequestStats 对象，流式输出消费完后才包含生成阶段的数据。
         """
-        if not all([self.retrieval_module, self.generation_module]):
+        if self.data_module is None or self.retrieval_module is None or self.generation_module is None:
             raise ValueError("请先构建知识库")
-        
+
         print(f"\n❓ 用户问题: {question}")
         stats = RequestStats()
 
@@ -192,7 +192,7 @@ class RecipeRAGSystem:
 
         # 3. 检索。列表查询要的是“多道不同的菜”，所以放宽数量并按食谱去重
         print("🔍 检索相关文档...")
-        is_list = route_type == 'list'
+        is_list = route_type == "list"
         with stats.track("检索"):
             relevant_chunks, ranking = self.retrieval_module.search_with_ranking(
                 search_query,
@@ -224,7 +224,7 @@ class RecipeRAGSystem:
         # 5. 根据路由类型选择回答方式
         if is_list:
             # 列表查询直接列出菜名，不调用 LLM
-            answer = self.generation_module.generate_list_answer(effective_query, relevant_docs)
+            answer: str | Iterator[str] = self.generation_module.generate_list_answer(effective_query, relevant_docs)
         else:
             mode = "step_by_step" if route_type == "detail" else "basic"
             print("✍️ 生成回答...")
@@ -255,37 +255,37 @@ class RecipeRAGSystem:
         # 分类关键词
         for cat in DataPreparationModule.get_supported_categories():
             if cat in query:
-                filters['category'] = cat
+                filters["category"] = cat
                 break
 
         # 难度关键词：先匹配长的，避免“非常简单”被识别成“简单”
         difficulty_keywords = DataPreparationModule.get_supported_difficulties()
         for diff in sorted(difficulty_keywords, key=len, reverse=True):
             if diff in query:
-                filters['difficulty'] = diff
+                filters["difficulty"] = diff
                 break
 
         return filters
-    
+
     def run_interactive(self):
         """运行交互式问答（支持多轮追问）"""
         print("=" * 60)
         print("🍽️  尝尝咸淡RAG系统 - 交互式问答  🍽️")
         print("=" * 60)
         print("💡 解决您的选择困难症，告别'今天吃什么'的世纪难题！")
-        
+
         self.initialize_system()
         self.build_knowledge_base()
-        
+
         print("\n交互式问答 (输入'退出'结束，输入'清空'开始新对话):")
-        history: List[Dict[str, str]] = []
+        history: list[dict[str, str]] = []
 
         while True:
             try:
                 user_input = input("\n您的问题: ").strip()
-                if user_input.lower() in ['退出', 'quit', 'exit', '']:
+                if user_input.lower() in ["退出", "quit", "exit", ""]:
                     break
-                if user_input == '清空':
+                if user_input == "清空":
                     history = []
                     print("已开始新对话")
                     continue
@@ -307,12 +307,12 @@ class RecipeRAGSystem:
                     {"role": "user", "content": user_input},
                     {"role": "assistant", "content": answer},
                 ]
-                
+
             except KeyboardInterrupt:
                 break
-            except Exception as e:
-                print(f"处理问题时出错: {e}")
-        
+            except Exception:
+                logger.exception("处理问题时出错")
+
         print("\n感谢使用尝尝咸淡RAG系统！")
 
 
@@ -321,9 +321,9 @@ def main():
     try:
         rag_system = RecipeRAGSystem()
         rag_system.run_interactive()
-    except Exception as e:
-        logger.error(f"系统运行出错: {e}")
-        print(f"系统错误: {e}")
+    except Exception:
+        logger.exception("系统运行出错")
+
 
 if __name__ == "__main__":
     main()

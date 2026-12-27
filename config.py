@@ -4,7 +4,7 @@ RAG系统配置文件
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Dict, Any
+from typing import Any
 
 BASE_DIR = Path(__file__).resolve().parent
 MODELS_DIR = BASE_DIR / "models"
@@ -14,6 +14,7 @@ def resolve_model(name: str) -> str:
     """models/ 下有同名本地模型（见 scripts/download_models.py）时用本地路径，否则用 HuggingFace 模型名"""
     local = MODELS_DIR / name.split("/")[-1]
     return str(local) if (local / "config.json").exists() else name
+
 
 @dataclass
 class RAGConfig:
@@ -48,13 +49,14 @@ class RAGConfig:
     max_context_length: int = 4000
 
     @classmethod
-    def from_dict(cls, config_dict: Dict[str, Any]) -> 'RAGConfig':
+    def from_dict(cls, config_dict: dict[str, Any]) -> "RAGConfig":
         """从字典创建配置对象"""
         return cls(**config_dict)
-    
-    def to_dict(self) -> Dict[str, Any]:
+
+    def to_dict(self) -> dict[str, Any]:
         """转换为字典"""
         return asdict(self)
+
 
 # 默认配置实例
 DEFAULT_CONFIG = RAGConfig()

@@ -51,10 +51,13 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(self.client.get("/health").json(), {"status": "ok", "ready": True})
 
     def test_ask_returns_answer_sources_and_stats(self):
-        resp = self.client.post("/ask", json={
-            "question": "红烧肉怎么做",
-            "history": [{"role": "user", "content": "你好"}],
-        })
+        resp = self.client.post(
+            "/ask",
+            json={
+                "question": "红烧肉怎么做",
+                "history": [{"role": "user", "content": "你好"}],
+            },
+        )
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
         self.assertEqual(body["answer"], "完整回答")
