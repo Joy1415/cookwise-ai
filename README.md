@@ -1,5 +1,7 @@
 # CookWise AI（知味 AI）
 
+[![CI](https://github.com/Joy1415/cookwise-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/Joy1415/cookwise-ai/actions/workflows/ci.yml)
+
 基于检索增强生成（RAG）的智能食谱问答与烹饪助手：混合检索 + Cross-Encoder 重排 + 单次 LLM 联合查询分析 + 多轮对话，提供命令行、Streamlit、FastAPI（SSE 流式）三种入口，并配有检索评测与单元测试。
 
 ![检索详情面板](docs/images/retrieval_details.png)
@@ -87,6 +89,8 @@ DeepSeek 兼容 OpenAI 协议，代码里直接用 `ChatOpenAI`，只把 `base_u
 ### 3. 准备数据
 
 把 [HowToCook](https://github.com/Anduin2017/HowToCook) 的 `dishes/` 目录放到 `data/cook/` 下（即 `data/cook/dishes/<分类>/...md`）。`template/` 示例目录会被自动跳过。
+
+食谱数据不包含在本仓库里，需要自己下载。HowToCook 采用 [The Unlicense](https://github.com/Anduin2017/HowToCook/blob/master/LICENSE) 许可（放弃版权，进入公共领域）。
 
 ### 4. 下载模型（可选）
 
