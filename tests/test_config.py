@@ -8,6 +8,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from pydantic import ValidationError
+
 from config import BASE_DIR, DEFAULT_CONFIG, RAGConfig
 
 
@@ -36,6 +38,15 @@ class TestConfig(unittest.TestCase):
         self.assertNotIn("sk-test", repr(config))
         self.assertIsNotNone(config.deepseek_api_key)
         self.assertEqual(config.deepseek_api_key.get_secret_value(), "sk-test")
+
+    def test_null_env_disables_refusal_threshold(self):
+        with patch.dict(os.environ, {"COOKWISE_REFUSE_THRESHOLD": "null"}):
+            config = RAGConfig(_env_file=None)
+        self.assertIsNone(config.refuse_threshold)
+
+    def test_non_positive_top_k_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            RAGConfig(_env_file=None, top_k=0)
 
     def test_to_dict_excludes_api_key(self):
         with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sk-test"}):

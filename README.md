@@ -17,6 +17,7 @@
 - **单次 LLM 联合查询分析**：一次调用完成追问补全、错别字纠正、意图路由、检索查询改写和过滤条件提取（JSON mode + Pydantic 校验），失败时自动降级。
 - **多轮对话**：结合对话历史补全“那没有冰糖呢”这类追问。
 - **可观测性**：每次问答记录各阶段耗时与 token，网页上可展开查看完整检索过程。
+- **低分拒答与引用检查**：重排最高分低于阈值时直接拒答；回答里的【菜名】必须来自本次放进上下文的食谱。
 - **索引缓存与失效**：向量索引带指纹 manifest，数据、分块或嵌入模型变化时自动重建。
 - **检索评测**：48 条标注问题，对比向量 / BM25 / 混合 / 混合 + 重排四种方案。
 
@@ -49,12 +50,16 @@ cookwise-ai/
 │   ├── index_construction.py     # 向量化、FAISS 索引、指纹 manifest
 │   ├── retrieval_optimization.py # 向量/BM25 前过滤检索、RRF 融合、重排接入
 │   ├── reranker.py               # Cross-Encoder 重排
+│   ├── citations.py              # 检查回答引用是否来自本次食谱
 │   └── generation_integration.py # 联合查询分析、prompt、流式生成、耗时/token 统计
 ├── eval/
 │   ├── retrieval_eval.jsonl      # 检索标注集
 │   ├── run_eval.py               # 评测脚本（Recall@k / HitRate@k / MRR）
 │   ├── results.md                # 评测结果
-│   └── rerank_sweep.md           # 重排候选数与耗时的权衡
+│   ├── rerank_sweep.md           # 重排候选数与耗时的权衡
+│   ├── gen_eval.jsonl            # 生成评测标注集
+│   ├── run_gen_eval.py           # 拒答阈值扫描与生成质量评测
+│   └── gen_results.md            # 生成评测结果
 ├── notebooks/rag_walkthrough.py  # 原理拆解：逐步打印分块、向量、BM25、RRF、过滤的中间结果
 ├── scripts/download_models.py    # 从 ModelScope 下载模型（HuggingFace 访问慢时使用）
 ├── tests/                        # 单元测试（不需要 API Key 和模型）
@@ -135,8 +140,9 @@ docker compose ps              # 两个服务都显示 (healthy) 即可使用
 | 接口 | 说明 |
 |---|---|
 | `GET /health` | 健康检查 |
-| `POST /ask` | 一次性返回回答、参考食谱、检索排名和耗时统计 |
-| `POST /ask/stream` | SSE 流式：先推送 `analysis`（检索结果），再逐段推送 `token`，最后 `done` |
+| `GET /stats` | 食谱数量和知识块数量 |
+| `POST /ask` | 一次性返回回答、参考食谱、检索排名、引用检查和耗时统计 |
+| `POST /ask/stream` | SSE 流式：先推送 `analysis`（检索结果），再逐段推送 `token`，最后 `done`（含完整回答、引用检查和耗时） |
 
 请求体：`{"question": "没有冰糖怎么办", "history": [{"role": "user", "content": "红烧肉怎么做"}, ...]}`
 
@@ -175,6 +181,17 @@ uv run python eval/run_eval.py --sweep   # 扫描重排候选数，结果写入 
 4. **重排候选数不是越多越好**（见 [eval/rerank_sweep.md](eval/rerank_sweep.md)）：重排 30 个候选耗时 3.6 秒，效果并不比 5 个更好，所以默认取 5。把输入截断到 256 token 后，30 个候选的耗时从 5.7 秒降到 3.6 秒。
 
 标注集只有 48 条，一条问题的差异就是 0.02，结论仅供参考；扩充标注集是继续优化的前提。
+
+## 生成评测
+
+```powershell
+uv run python eval/run_gen_eval.py --scores-only   # 只检索并扫描拒答阈值，不需要 API Key
+uv run python eval/run_gen_eval.py --limit 3       # 试跑前 3 条，结果另存，不覆盖完整评测
+uv run python eval/run_gen_eval.py                 # 完整生成评测
+uv run python eval/run_gen_eval.py --no-threshold  # 关闭拒答阈值后对照
+```
+
+能回答的问题会检查引用，并由同一模型按检索到的食谱打忠实度和正确性。库里没有的问题统计拒答率。阈值选择和结果见 [eval/gen_results.md](eval/gen_results.md)。推荐类问题不按这个阈值拒答。把 `COOKWISE_REFUSE_THRESHOLD` 设为 `null` 可关闭低分拒答。
 
 ## 设计取舍
 

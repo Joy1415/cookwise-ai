@@ -18,11 +18,14 @@ from rag_modules import (
     RequestStats,
     RetrievalOptimizationModule,
 )
+from rag_modules.citations import validate_answer
+from rag_modules.generation_integration import prepare_context
 from rag_modules.observability import setup_logging
 
 logger = logging.getLogger(__name__)
 
 NO_RESULT_ANSWER = "抱歉，没有找到相关的食谱信息。请尝试其他菜品名称或关键词。"
+REFUSE_ANSWER = "知识库里没有找到和这个问题足够相关的食谱，暂时无法回答。可以换个菜名试试。"
 
 
 class RecipeRAGSystem:
@@ -42,15 +45,14 @@ class RecipeRAGSystem:
         self.generation_module: GenerationIntegrationModule | None = None
 
         # 检查数据路径
-        if not Path(self.config.data_path).exists():
+        if not Path(self.config.data_path).is_dir():
             raise FileNotFoundError(f"数据路径不存在: {self.config.data_path}")
 
-        # 检查API密钥
-        if self.config.deepseek_api_key is None:
+    def initialize_system(self, *, retrieval_only: bool = False):
+        """仅检索评测不需要密钥，也不创建生成客户端。"""
+        key = self.config.deepseek_api_key
+        if not retrieval_only and (key is None or not key.get_secret_value().strip()):
             raise ValueError("请设置 DEEPSEEK_API_KEY 环境变量")
-
-    def initialize_system(self):
-        """初始化所有模块"""
         logger.info("正在初始化 RAG 系统")
 
         # 1. 初始化数据准备模块
@@ -62,6 +64,9 @@ class RecipeRAGSystem:
         self.index_module = IndexConstructionModule(
             model_name=self.config.embedding_model, index_save_path=self.config.index_save_path
         )
+        if retrieval_only:
+            self.generation_module = None
+            return
 
         # 3. 初始化生成集成模块
         logger.info("初始化生成集成模块")
@@ -101,7 +106,8 @@ class RecipeRAGSystem:
 
         # 1. 加载文档并分块（很快；BM25 和父文档回溯本来就需要它们）
         logger.info("加载食谱文档")
-        self.data_module.load_documents()
+        if not self.data_module.load_documents():
+            raise ValueError(f"未找到可用的 Markdown 食谱，请检查数据目录: {self.config.data_path}")
         logger.info("进行文本分块")
         chunks = self.data_module.chunk_documents()
 
@@ -163,7 +169,10 @@ class RecipeRAGSystem:
         if self.data_module is None or self.retrieval_module is None or self.generation_module is None:
             raise ValueError("请先构建知识库")
 
-        logger.info("用户问题: %s", question[:100])
+        question = question.strip()
+        if not question:
+            raise ValueError("问题不能为空")
+        logger.info("收到问题，长度 %d 字", len(question))
         stats = RequestStats()
 
         # 1. 联合查询分析：追问补全 + 错别字纠错 + 路由 + 检索查询改写 + 过滤条件（单次 LLM 调用）
@@ -200,6 +209,7 @@ class RecipeRAGSystem:
                 diverse=is_list,
             )
 
+        top_score = self._top_rerank_score(relevant_chunks)
         analysis = {
             "question": question,
             "corrected_query": effective_query,
@@ -209,39 +219,70 @@ class RecipeRAGSystem:
             "degraded": intent["degraded"],
             "reranked": self.retrieval_module.reranker is not None,
             "ranking": ranking,
+            "top_score": top_score,
+            "refused": False,
+            "citations": None,
             "stats": stats,
         }
 
         if not relevant_chunks:
             logger.info("未找到相关文档块")
+            analysis["refused"] = True
             return (NO_RESULT_ANSWER, [], analysis) if return_sources else NO_RESULT_ANSWER
+
+        # 推荐类问题比较宽泛，最高分天然偏低。重排模型不可用时没有分数，也不能按阈值拒答。
+        if self._should_refuse(route_type, top_score):
+            logger.info("最高重排分数 %.6f 低于阈值 %.6f，拒答", top_score, self.config.refuse_threshold)
+            analysis["refused"] = True
+            return (REFUSE_ANSWER, [], analysis) if return_sources else REFUSE_ANSWER
 
         # 4. 子块回溯父文档（完整食谱）
         relevant_docs = self.data_module.get_parent_documents(relevant_chunks)
-        logger.info("找到文档: %s", ", ".join(doc.metadata.get("dish_name", "未知菜品") for doc in relevant_docs))
-
-        # 5. 根据路由类型选择回答方式
         mode = {"list": "recommend", "detail": "step_by_step"}.get(route_type, "basic")
+        context, used_docs = prepare_context(relevant_docs, mode, self.config.max_context_length)
+        if not used_docs:
+            logger.warning("未找到可放入上下文的父文档")
+            analysis["refused"] = True
+            return (NO_RESULT_ANSWER, [], analysis) if return_sources else NO_RESULT_ANSWER
+
+        sources = [
+            {
+                "dish_name": doc.metadata.get("dish_name", "未知菜品"),
+                "category": doc.metadata.get("category", "未知"),
+                "difficulty": doc.metadata.get("difficulty", "未知"),
+                "preview": doc.page_content[:150].strip(),
+            }
+            for doc in used_docs
+        ]
+        # 5. 评测裁判使用生成时的原始上下文，避免按菜名反查时混淆同名食谱。
+        if not stream:
+            analysis["context"] = context
         logger.info("生成回答（%s）", mode)
         answer: str | Iterator[str]
         if stream:
-            answer = self.generation_module.stream_answer(effective_query, relevant_docs, mode, stats)
+            answer = self.generation_module.stream_answer(effective_query, context, mode, stats)
         else:
-            answer = self.generation_module.generate_answer(effective_query, relevant_docs, mode, stats)
+            answer = self.generation_module.generate_answer(effective_query, context, mode, stats)
+            analysis["citations"] = validate_answer(answer, sources, refused=False)
 
         if return_sources:
-            sources = [
-                {
-                    "dish_name": doc.metadata.get("dish_name", "未知菜品"),
-                    "category": doc.metadata.get("category", "未知"),
-                    "difficulty": doc.metadata.get("difficulty", "未知"),
-                    "preview": doc.page_content[:150].strip(),
-                }
-                for doc in relevant_docs
-            ]
             return answer, sources, analysis
 
         return answer
+
+    @staticmethod
+    def _top_rerank_score(chunks: list) -> float | None:
+        scores = [chunk.metadata.get("rerank_score") for chunk in chunks]
+        present = [float(score) for score in scores if score is not None]
+        return max(present) if present else None
+
+    def _should_refuse(self, route_type: str, top_score: float | None) -> bool:
+        threshold = self.config.refuse_threshold
+        if self.retrieval_module is None or self.retrieval_module.reranker is None:
+            return False
+        if threshold is None or route_type == "list" or top_score is None:
+            return False
+        return top_score < threshold
 
     def _extract_filters_from_query(self, query: str) -> dict:
         """
@@ -287,7 +328,9 @@ class RecipeRAGSystem:
                     continue
 
                 print("\n回答:")
-                result = self.ask_question(user_input, stream=True, history=history)
+                result, sources, analysis = self.ask_question(
+                    user_input, stream=True, return_sources=True, history=history
+                )
                 if isinstance(result, str):
                     answer = result
                     print(answer)
@@ -299,12 +342,13 @@ class RecipeRAGSystem:
                     answer = "".join(parts)
                     print()
 
+                validate_answer(answer, sources, refused=analysis["refused"])
                 history += [
                     {"role": "user", "content": user_input},
                     {"role": "assistant", "content": answer},
                 ]
 
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, EOFError):
                 break
             except Exception:
                 logger.exception("处理问题时出错")

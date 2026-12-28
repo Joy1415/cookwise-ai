@@ -127,6 +127,7 @@ ANSWER_PROMPTS = {
 - 用户要挑选或比较时，给出选择，并根据简介说明理由。
 - 每道菜用一两句话说明特点，不要写做法步骤。
 - 只推荐候选里的菜，不要编造；候选都不合适时如实说明。
+- 回答中提到某道菜的做法、用料或技巧时，在后面用【菜名】标出依据的食谱，菜名必须和上面食谱信息里的菜名完全一致。只能引用上面给出的食谱。
 
 用户问题: {question}
 
@@ -143,6 +144,7 @@ ANSWER_PROMPTS = {
 {context}
 
 请提供详细、实用的回答。如果信息不足，请诚实说明。
+回答中提到某道菜的做法、用料或技巧时，在后面用【菜名】标出依据的食谱，菜名必须和上面食谱信息里的菜名完全一致。只能引用上面给出的食谱。
 
 回答:"""),
     "step_by_step": ChatPromptTemplate.from_template("""
@@ -172,9 +174,43 @@ ANSWER_PROMPTS = {
 - 不要强行填充无关内容或重复制作步骤中的信息
 - 重点突出实用性和可操作性
 - 如果没有额外的技巧要分享，可以省略制作技巧部分
+- 回答中提到某道菜的做法、用料或技巧时，在后面用【菜名】标出依据的食谱，菜名必须和上面食谱信息里的菜名完全一致。只能引用上面给出的食谱。
 
 回答:"""),
 }
+
+
+def prepare_context(docs: list[Document], mode: str, max_length: int) -> tuple[str, list[Document]]:
+    """同时返回提示词中的食谱文本和实际放入的文档，引用校验不能使用被截掉的菜。"""
+    if not docs:
+        return "暂无相关食谱信息。"[:max_length], []
+
+    brief = mode == "recommend"
+    divider = "\n\n" if brief else "\n" + "=" * 50 + "\n"
+    parts: list[str] = []
+    remaining = max_length
+    for i, doc in enumerate(docs, 1):
+        meta = doc.metadata
+        header = f"{'菜品' if brief else '食谱'} {i}：{meta.get('dish_name', '未知菜品')}"
+        for key, label in (("category", "分类"), ("difficulty", "难度")):
+            if key in meta:
+                header += f" | {label}: {meta[key]}"
+        body = doc.page_content.split("\n## ", 1)[0].strip()[:200] if brief else doc.page_content
+        text = f"{header}\n{body}"
+        if parts:
+            remaining -= len(divider)
+        if len(text) > remaining:
+            # 后续食谱只保留完整条目。首篇超长时，截断提示也要计入预算。
+            if parts or len(header) >= remaining:
+                break
+            marker = "\n……（内容过长，已截断）"
+            if remaining > len(header) + len(marker) + 1:
+                text = text[: remaining - len(marker)] + marker
+            else:
+                text = text[:remaining]
+        parts.append(text)
+        remaining -= len(text)
+    return divider.join(parts), docs[: len(parts)]
 
 
 class GenerationIntegrationModule:
@@ -220,7 +256,7 @@ class GenerationIntegrationModule:
         """初始化大语言模型"""
         logger.info(f"正在初始化LLM: {self.model_name}")
 
-        if self.api_key is None or not self.api_key.get_secret_value():
+        if self.api_key is None or not self.api_key.get_secret_value().strip():
             raise ValueError("请设置 DEEPSEEK_API_KEY 环境变量")
 
         # DeepSeek 兼容 OpenAI 协议，换 base_url 即可复用 ChatOpenAI
@@ -346,30 +382,19 @@ class GenerationIntegrationModule:
         result = chain.invoke({"query": query}).strip().lower()
         return result if result in ("list", "detail", "general") else "general"
 
-    def _answer_inputs(self, query: str, context_docs: list[Document], mode: str):
+    def _answer_inputs(self, query: str, context_docs: list[Document] | str, mode: str):
         if mode not in ANSWER_PROMPTS:
             raise ValueError(f"未知的回答模式: {mode}")
-        # 推荐只需要简介；整篇食谱会超出上下文预算，后面几道菜会被截掉
-        context = self._build_brief_context(context_docs) if mode == "recommend" else self._build_context(context_docs)
+        if isinstance(context_docs, str):
+            context = context_docs
+        else:
+            context, _ = prepare_context(context_docs, mode, self.max_context_length)
         return ANSWER_PROMPTS[mode], {"question": query, "context": context}
-
-    @staticmethod
-    def _build_brief_context(docs: list[Document], max_chars: int = 200) -> str:
-        """每道菜只保留第一个二级标题之前的部分：标题、简介和难度"""
-        if not docs:
-            return "暂无相关食谱信息。"
-        parts = []
-        for i, doc in enumerate(docs, 1):
-            meta = doc.metadata
-            header = f"【菜品 {i}】{meta.get('dish_name', '未知菜品')} | 分类: {meta.get('category', '未知')} | 难度: {meta.get('difficulty', '未知')}"
-            intro = doc.page_content.split("\n## ", 1)[0].strip()[:max_chars]
-            parts.append(f"{header}\n{intro}")
-        return "\n\n".join(parts)
 
     def generate_answer(
         self,
         query: str,
-        context_docs: list[Document],
+        context_docs: list[Document] | str,
         mode: str = "basic",
         stats: RequestStats | None = None,
     ) -> str:
@@ -384,12 +409,12 @@ class GenerationIntegrationModule:
         with stats.track("生成回答") as record:
             message = (prompt | self.llm).invoke(inputs)
             RequestStats.add_usage(record, message.usage_metadata)
-        return message.content
+        return message.text
 
     def stream_answer(
         self,
         query: str,
-        context_docs: list[Document],
+        context_docs: list[Document] | str,
         mode: str = "basic",
         stats: RequestStats | None = None,
     ) -> Iterator[str]:
@@ -399,48 +424,10 @@ class GenerationIntegrationModule:
         with stats.track("生成回答") as record:
             for chunk in (prompt | self.llm).stream(inputs):
                 RequestStats.add_usage(record, chunk.usage_metadata)
-                if chunk.content:
-                    yield chunk.content
+                if chunk.text:
+                    yield chunk.text
 
     def _build_context(self, docs: list[Document], max_length: int | None = None) -> str:
-        """
-        构建上下文字符串
-
-        Args:
-            docs: 文档列表
-            max_length: 最大长度，默认使用 max_context_length
-
-        Returns:
-            格式化的上下文字符串
-        """
-        if not docs:
-            return "暂无相关食谱信息。"
-
-        max_length = max_length or self.max_context_length
-        context_parts: list[str] = []
-        current_length = 0
-
-        for i, doc in enumerate(docs, 1):
-            # 添加元数据信息
-            metadata_info = f"【食谱 {i}】"
-            if "dish_name" in doc.metadata:
-                metadata_info += f" {doc.metadata['dish_name']}"
-            if "category" in doc.metadata:
-                metadata_info += f" | 分类: {doc.metadata['category']}"
-            if "difficulty" in doc.metadata:
-                metadata_info += f" | 难度: {doc.metadata['difficulty']}"
-
-            # 构建文档文本
-            doc_text = f"{metadata_info}\n{doc.page_content}\n"
-
-            # 超出预算时：已有内容就停止；第一篇本身超长则截断保留，避免上下文为空
-            remaining = max_length - current_length
-            if len(doc_text) > remaining:
-                if context_parts:
-                    break
-                doc_text = doc_text[:remaining] + "\n……（内容过长，已截断）\n"
-
-            context_parts.append(doc_text)
-            current_length += len(doc_text)
-        divider = "\n" + "=" * 50 + "\n"
-        return divider + divider.join(context_parts)
+        """构建完整食谱上下文。"""
+        limit = self.max_context_length if max_length is None else max_length
+        return prepare_context(docs, "basic", limit)[0]

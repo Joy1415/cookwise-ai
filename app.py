@@ -54,6 +54,33 @@ def apply_theme():
         images.append(f'--{name}:url("data:image/svg+xml;base64,{data}");')
     css = (UI_DIR / "cookwise.css").read_text(encoding="utf-8")
     st.html(f"<style>:root{{{''.join(images)}}}{css}</style>")
+    # 让 Streamlit 管理输入值和发送按钮。生成时只拦提交，仍能编辑下一条草稿。
+    st.html(
+        """
+        <script>
+        (() => {
+          if (window.__cookwiseSubmitGuard) return;
+          window.__cookwiseSubmitGuard = true;
+          const guard = (event) => {
+            const area = document.querySelector('[data-testid="stChatInputTextArea"]');
+            if (!area) return;
+            if (event.type === "keydown") {
+              if (event.target !== area || event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+            } else if (!event.target.closest('[data-testid="stChatInputSubmitButton"]')) {
+              return;
+            }
+            if (!area.value.trim() || document.querySelector(".chat-title.generating")) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          };
+          document.addEventListener("keydown", guard, true);
+          document.addEventListener("click", guard, true);
+        })();
+        </script>
+        """,
+        unsafe_allow_javascript=True,
+    )
 
 
 @st.cache_resource(show_spinner=False)
@@ -71,15 +98,35 @@ def load_rag_system():
 
 def new_chat():
     st.session_state.messages = []
+    st.session_state.question = ""
     st.session_state.pop("pending_question", None)
+    st.session_state.pop("answer_failed", None)
 
 
 def ask(prompt=None):
-    st.session_state.pending_question = prompt or st.session_state.question
+    text = (prompt or st.session_state.get("question") or "").strip()
+    if not text or st.session_state.get("pending_question"):
+        return
+    st.session_state.pop("answer_failed", None)
+    st.session_state.pending_question = text
+
+
+def retry_last():
+    messages = st.session_state.get("messages") or []
+    if messages and messages[-1].get("role") == "user":
+        ask(messages[-1]["content"])
 
 
 def refresh_ideas():
     st.session_state.idea_index += 1
+
+
+@st.fragment(run_every=0.5)
+def recover_after_stop():
+    # 仅生成当轮注册。首次执行时问题尚未取出，后续定时片段不会抢占流式输出。
+    # 若停止导致结尾的整页刷新没有执行，下一次片段运行会恢复控件及重试入口。
+    if not st.session_state.get("pending_question"):
+        st.rerun()
 
 
 def render_welcome():
@@ -105,26 +152,56 @@ def render_ideas():
     with st.container(key="ideas"):
         title, action = st.columns(2, vertical_alignment="center")
         title.markdown(":material/auto_awesome: **今日灵感**")
-        action.button("换一换", key="refresh", icon=":material/refresh:", on_click=refresh_ideas)
+        action.button(
+            "换一换",
+            key="refresh",
+            icon=":material/refresh:",
+            on_click=refresh_ideas,
+        )
         for i, (col, (label, questions)) in enumerate(zip(st.columns(4), INSPIRATIONS, strict=True)):
             question = questions[st.session_state.idea_index % len(questions)]
             col.button(
                 f"**{label}**\n\n{question}",
                 key=f"idea_{i}",
-                use_container_width=True,
+                width="stretch",
                 on_click=ask,
                 args=(question,),
             )
 
 
-def render_sidebar(rag):
+@st.fragment
+def render_details_toggle(model):
+    # 独立片段只更新开关，历史详情由 CSS 即时切换，避免打断当前生成。
+    st.toggle(
+        "显示检索详情",
+        key="show_details",
+        value=True,
+        help=f"查看召回排名、参考食谱和耗时。重排模型：{model}",
+    )
+
+
+def render_sidebar(rag, locked: bool):
     with st.sidebar:
         st.html('<div class="brand">CookWise <span>AI</span></div>')
-        st.button("新建对话", type="primary", icon=":material/add:", use_container_width=True, on_click=new_chat)
+        st.button(
+            "新建对话",
+            type="primary",
+            icon=":material/add:",
+            width="stretch",
+            on_click=new_chat,
+            disabled=locked,
+        )
         with st.container(key="shortcuts"):
             st.caption("快捷提问")
             for icon, label, question in SHORTCUTS:
-                st.button(label, icon=f":material/{icon}:", use_container_width=True, on_click=ask, args=(question,))
+                st.button(
+                    label,
+                    icon=f":material/{icon}:",
+                    width="stretch",
+                    on_click=ask,
+                    args=(question,),
+                    disabled=locked,
+                )
 
         stats = rag.data_module.get_statistics()
         with st.container(key="library"):
@@ -136,7 +213,7 @@ def render_sidebar(rag):
                 </div>
             """)
         model = rag.config.rerank_model if rag.retrieval_module.reranker else "未启用"
-        return st.toggle("显示检索详情", value=True, help=f"查看召回排名、参考食谱和耗时。重排模型：{model}")
+        render_details_toggle(model)
 
 
 def render_details(details: dict, sources: list):
@@ -161,12 +238,17 @@ def render_details(details: dict, sources: list):
         if ranking:
             st.markdown("**2. 召回与排名**（向量和 BM25 两路召回 → RRF 融合 → Cross-Encoder 重排）")
             rows = [{RANKING_COLUMNS[k]: row.get(k) for k in RANKING_COLUMNS} for row in ranking[:15]]
-            st.dataframe(rows, use_container_width=True, hide_index=True)
+            st.dataframe(rows, width="stretch", hide_index=True)
 
         if sources:
             st.markdown("**3. 参考食谱**（命中子块回溯到的完整食谱）")
             for src in sources:
                 st.markdown(f"- **{src['dish_name']}**｜{src['category']}｜难度：{src['difficulty']}")
+            citations = details.get("citations")
+            if citations and citations["invalid"]:
+                st.warning("以下引用不在参考食谱中：" + "、".join(citations["invalid"]))
+            elif citations:
+                st.caption("回答引用：" + ("、".join(citations["cited"]) or "未标注"))
 
         stats = details.get("stats")
         if stats and stats["stages"]:
@@ -181,7 +263,7 @@ def render_details(details: dict, sources: list):
                     }
                     for s in stats["stages"]
                 ],
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
 
@@ -189,47 +271,79 @@ def render_details(details: dict, sources: list):
 apply_theme()
 st.session_state.setdefault("messages", [])
 st.session_state.setdefault("idea_index", 0)
+# 只在实际处理新问题的这一轮禁用操作，无需维护跨轮次的 busy 标志。
+locked = bool(st.session_state.get("pending_question"))
+if locked:
+    recover_after_stop()
+else:
+    # 保持下面各条历史消息的位置不变，避免流式输出时残留上一轮的详情面板。
+    st.empty()
+
 prompt = st.session_state.pop("pending_question", None)
-welcome = not st.session_state.messages and not prompt
+messages = st.session_state.messages
+if prompt:
+    last = messages[-1] if messages else None
+    if not last or last["role"] != "user" or last["content"] != prompt:
+        messages.append({"role": "user", "content": prompt})
+
+welcome = not messages
 if welcome:
     render_welcome()
 else:
-    st.html('<div class="chat-title">CookWise <span>AI</span> · 烹饪助手</div>')
+    title_class = "chat-title generating" if locked else "chat-title"
+    st.html(f'<div class="{title_class}">CookWise <span>AI</span> · 烹饪助手</div>')
 
 with st.spinner("正在准备食谱知识库，请稍候…"):
     try:
         rag = load_rag_system()
-    except Exception as exc:
+    except Exception:
         logger.exception("系统初始化失败")
-        st.error(f"系统初始化失败：{exc}")
+        st.error("系统初始化失败，请查看服务日志。")
         st.info("请确认已在项目根目录创建 `.env` 文件并配置 `DEEPSEEK_API_KEY`，且 `data/cook/` 目录存在食谱数据。")
         st.stop()
 
-show_details = render_sidebar(rag)
+render_sidebar(rag, locked)
 if welcome:
     render_ideas()
 
 st.chat_input(
     "想吃什么？输入菜名或食材…" if welcome else "继续追问食材、用量或做法…",
     key="question",
+    max_chars=500,
     on_submit=ask,
+    submit_mode="submit",
 )
-
 AVATARS = {"user": ":material/person:", "assistant": ":material/skillet:"}
+unfinished = bool(messages) and messages[-1]["role"] == "user" and not locked
 
-for msg in st.session_state.messages:
+for msg in messages:
     with st.chat_message(msg["role"], avatar=AVATARS[msg["role"]]):
         st.markdown(msg["content"])
-        if show_details and msg.get("details"):
+        if msg.get("details"):
             render_details(msg["details"], msg.get("sources", []))
 
-if prompt:
-    # 历史只保留角色和内容，供 LLM 补全追问里的指代
-    history = [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages]
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user", avatar=AVATARS["user"]):
-        st.markdown(prompt)
+if unfinished:
+    with st.chat_message("assistant", avatar=AVATARS["assistant"]):
+        if st.session_state.get("answer_failed"):
+            st.error("回答失败，请稍后重试。")
+        else:
+            st.caption("这次回答已暂停")
+        st.button(
+            "再试一次",
+            key="retry_last",
+            icon=":material/refresh:",
+            on_click=retry_last,
+        )
 
+if prompt:
+    from rag_modules.citations import validate_answer
+
+    # 只传已完成的问答，暂停或失败后改问其他问题时也不能带上未完成的问题。
+    history = [
+        {"role": m["role"], "content": m["content"]}
+        for i, m in enumerate(messages)
+        if m["role"] == "assistant" or (i + 1 < len(messages) and messages[i + 1]["role"] == "assistant")
+    ]
     with st.chat_message("assistant", avatar=AVATARS["assistant"]):
         try:
             with st.spinner("正在翻找食谱…"):
@@ -239,21 +353,12 @@ if prompt:
                 answer = result
             else:
                 answer = st.write_stream(result)
-        except Exception as exc:
+            analysis["citations"] = validate_answer(answer, sources, refused=analysis["refused"])
+            # 消费完流后再记录耗时和 token。详情仅在解锁后的历史消息中渲染一次。
+            details = {**analysis, "stats": analysis["stats"].to_dict()}
+        except Exception:
             logger.exception("回答失败")
-            st.error(f"回答失败：{exc}")
-            st.stop()
-
-        # 流式输出消费完后，stats 才包含生成阶段的耗时和 token
-        details = {**analysis, "stats": analysis["stats"].to_dict()}
-        if show_details:
-            render_details(details, sources)
-
-    st.session_state.messages.append(
-        {
-            "role": "assistant",
-            "content": answer,
-            "details": details,
-            "sources": sources,
-        }
-    )
+            st.session_state.answer_failed = True
+        else:
+            messages.append({"role": "assistant", "content": answer, "details": details, "sources": sources})
+    st.rerun()

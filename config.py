@@ -17,6 +17,8 @@ MODELS_DIR = BASE_DIR / "models"
 
 def resolve_model(name: str) -> str:
     """models/ 下有同名本地模型（见 scripts/download_models.py）时用本地路径，否则用 HuggingFace 模型名"""
+    if Path(name).is_dir():
+        return name
     local = MODELS_DIR / name.split("/")[-1]
     return str(local) if (local / "config.json").exists() else name
 
@@ -28,6 +30,8 @@ class RAGConfig(BaseSettings):
         env_prefix="COOKWISE_",
         env_file=BASE_DIR / ".env",
         env_file_encoding="utf-8",
+        env_parse_none_str="null",
+        allow_inf_nan=False,
         extra="ignore",
     )
 
@@ -42,28 +46,30 @@ class RAGConfig(BaseSettings):
     embedding_model: str = "BAAI/bge-small-zh-v1.5"
     llm_model: str = "deepseek-flash"
     llm_base_url: str = "https://api.deepseek.com"
-    llm_timeout: float = 60.0
-    llm_max_retries: int = 2
+    llm_timeout: float = Field(default=60.0, gt=0)
+    llm_max_retries: int = Field(default=2, ge=0)
 
     # 检索配置
-    top_k: int = 3
+    top_k: int = Field(default=3, gt=0)
     # 推荐类查询交给 LLM 挑选的候选菜品数（按食谱去重）
-    list_top_k: int = 5
+    list_top_k: int = Field(default=5, gt=0)
     # 每一路（向量 / BM25）召回的候选块数
-    candidate_k: int = 20
+    candidate_k: int = Field(default=20, gt=0)
 
     # 重排配置：RRF 之后用 Cross-Encoder 精排前 rerank_candidates 个块
     # 候选数取值依据见 eval/rerank_sweep.md（CPU 上 5 个候选效果最好、耗时约 0.8 秒）
     use_rerank: bool = True
     rerank_model: str = "BAAI/bge-reranker-base"
-    rerank_candidates: int = 5
-    rerank_max_length: int = 256
+    rerank_candidates: int = Field(default=5, gt=0)
+    rerank_max_length: int = Field(default=256, gt=0)
+    # 拒答阈值：入选块的最高重排分数低于它时直接拒答。取值依据见 eval/gen_results.md
+    refuse_threshold: float | None = 0.5130721926689148
 
     # 生成配置
-    temperature: float = 0.1
-    max_tokens: int = 2048
+    temperature: float = Field(default=0.1, ge=0, le=2)
+    max_tokens: int = Field(default=2048, gt=0)
     # 传给 LLM 的食谱上下文最大字符数
-    max_context_length: int = 4000
+    max_context_length: int = Field(default=4000, gt=0)
 
     # 日志级别：DEBUG / INFO / WARNING / ERROR
     log_level: str = "INFO"

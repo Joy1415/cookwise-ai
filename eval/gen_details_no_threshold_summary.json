@@ -1,0 +1,16 @@
+{
+  "samples": 30,
+  "faithfulness": 0.25,
+  "correctness": 0.9375,
+  "refuse_rate": 0.0,
+  "false_refuse_rate": 0.0,
+  "citation_rate": 1.0,
+  "citation_accuracy": 1.0,
+  "recommend_hit_rate": 0.75,
+  "p50_seconds": 5.601500000000001,
+  "p95_seconds": 10.0205,
+  "avg_tokens": 2410.133333333333,
+  "judged": 20,
+  "no_threshold": true,
+  "model": "deepseek-flash"
+}

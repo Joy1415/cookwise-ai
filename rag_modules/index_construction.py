@@ -11,6 +11,8 @@ from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
 from langchain_huggingface import HuggingFaceEmbeddings
 
+from config import resolve_model
+
 logger = logging.getLogger(__name__)
 
 MANIFEST_FILE = "manifest.json"
@@ -38,7 +40,9 @@ class IndexConstructionModule:
         logger.info(f"正在初始化嵌入模型: {self.model_name}")
 
         self.embeddings = HuggingFaceEmbeddings(
-            model_name=self.model_name, model_kwargs={"device": "cpu"}, encode_kwargs={"normalize_embeddings": True}
+            model_name=resolve_model(self.model_name),
+            model_kwargs={"device": "cpu"},
+            encode_kwargs={"normalize_embeddings": True},
         )
 
         logger.info("嵌入模型初始化完成")
@@ -137,10 +141,14 @@ class IndexConstructionModule:
 
         if expected_fingerprint is not None:
             manifest_path = save_dir / MANIFEST_FILE
-            if not manifest_path.exists():
-                logger.info("索引缺少 manifest，无法确认是否过期，将重建索引")
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                logger.warning("索引 manifest 无法读取，将重建索引: %s", exc)
                 return None
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if not isinstance(manifest, dict):
+                logger.warning("索引 manifest 格式错误，将重建索引")
+                return None
             if manifest.get("embedding_model") != self.model_name:
                 logger.info(f"嵌入模型已变更（{manifest.get('embedding_model')} → {self.model_name}），将重建索引")
                 return None
@@ -151,9 +159,11 @@ class IndexConstructionModule:
         try:
             # FAISS 的 docstore 用 pickle 保存，pickle 反序列化可以执行任意代码，
             # 所以只能加载自己生成的索引文件，不要加载来路不明的文件
-            self.vectorstore = FAISS.load_local(
-                self.index_save_path, self.embeddings, allow_dangerous_deserialization=True
-            )
+            loaded = FAISS.load_local(self.index_save_path, self.embeddings, allow_dangerous_deserialization=True)
+            if expected_fingerprint is not None and loaded.index.ntotal != manifest.get("num_vectors"):
+                logger.warning("索引向量数与 manifest 不符，将重建索引")
+                return None
+            self.vectorstore = loaded
             logger.info(f"向量索引已从 {self.index_save_path} 加载")
             return self.vectorstore
         except Exception as e:

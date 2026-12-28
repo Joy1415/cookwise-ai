@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -60,6 +61,22 @@ class TestFingerprint(unittest.TestCase):
     def test_load_index_without_manifest_rebuilds(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(make_index_module("m1", tmp).load_index("any"))
+
+    def test_load_index_rejects_corrupt_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, MANIFEST_FILE).write_text("{", encoding="utf-8")
+            self.assertIsNone(make_index_module("m1", tmp).load_index("any"))
+
+    def test_load_index_rejects_vector_count_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, MANIFEST_FILE).write_text(
+                json.dumps({"embedding_model": "m1", "fingerprint": "fp", "num_vectors": 2}),
+                encoding="utf-8",
+            )
+            loaded = MagicMock()
+            loaded.index.ntotal = 1
+            with patch("rag_modules.index_construction.FAISS.load_local", return_value=loaded):
+                self.assertIsNone(make_index_module("m1", tmp).load_index("fp"))
 
 
 class TestDataPreparation(unittest.TestCase):

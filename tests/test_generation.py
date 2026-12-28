@@ -9,7 +9,7 @@ from langchain_core.documents import Document
 from langchain_core.messages import AIMessage
 from pydantic import SecretStr
 
-from rag_modules.generation_integration import GenerationIntegrationModule, QueryAnalysis, RequestStats
+from rag_modules.generation_integration import GenerationIntegrationModule, QueryAnalysis, RequestStats, prepare_context
 
 CATEGORIES = ["荤菜", "素菜"]
 DIFFICULTIES = ["简单", "中等"]
@@ -33,11 +33,20 @@ class TestBuildContext(unittest.TestCase):
         context = make_module(max_context_length=100)._build_context([recipe("长食谱", 500)])
         self.assertIn("长食谱", context)
         self.assertIn("已截断", context)
+        self.assertLessEqual(len(context), 100)
 
     def test_stops_before_doc_that_exceeds_budget(self):
         context = make_module(max_context_length=200)._build_context([recipe("A", 100), recipe("B", 150)])
         self.assertIn("A", context)
-        self.assertNotIn("【食谱 2】", context)
+        self.assertNotIn("食谱 2：B", context)
+
+    def test_brief_context_respects_total_budget(self):
+        docs = [full_recipe(name) for name in ["A", "B", "C", "D", "E"]]
+        context, used = prepare_context(docs, "recommend", 150)
+        self.assertLessEqual(len(context), 150)
+        self.assertLess(len(used), len(docs))
+        for doc in used:
+            self.assertIn(doc.metadata["dish_name"], context)
 
     def test_empty_docs(self):
         self.assertEqual(make_module()._build_context([]), "暂无相关食谱信息。")
@@ -55,7 +64,8 @@ class TestRecommendContext(unittest.TestCase):
         _, inputs = make_module(max_context_length=500)._answer_inputs("推荐几个素菜", docs, "recommend")
         context = inputs["context"]
         for i, name in enumerate(["A", "B", "C", "D", "E"], 1):
-            self.assertIn(f"【菜品 {i}】{name}", context)
+            self.assertIn(f"菜品 {i}：{name}", context)
+            self.assertNotIn("【", context)
             self.assertIn(f"{name}是一道家常素菜", context)
         self.assertNotIn("步骤", context)
 

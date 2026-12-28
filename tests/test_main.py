@@ -18,6 +18,7 @@ def make_system(route: str) -> RecipeRAGSystem:
     system.data_module = MagicMock()
     system.data_module.get_parent_documents.return_value = [Document(page_content="...", metadata={"dish_name": "A"})]
     system.retrieval_module = MagicMock()
+    system.retrieval_module.reranker = None
     system.retrieval_module.search_with_ranking.return_value = ([Document(page_content="...")], [])
     system.generation_module = MagicMock()
     system.generation_module.analyze_query.return_value = {
@@ -27,6 +28,7 @@ def make_system(route: str) -> RecipeRAGSystem:
         "filters": {},
         "degraded": False,
     }
+    system.generation_module.generate_answer.return_value = "正常回答"
     return system
 
 
@@ -44,6 +46,23 @@ class TestAnswerMode(unittest.TestCase):
         system = make_system("detail")
         system.ask_question("A怎么做")
         self.assertEqual(system.generation_module.generate_answer.call_args.args[2], "step_by_step")
+
+    def test_sources_follow_context_budget(self):
+        system = make_system("detail")
+        system.config = RAGConfig(_env_file=None, max_context_length=80)
+        system.data_module.get_parent_documents.return_value = [
+            Document(page_content="甲" * 40, metadata={"dish_name": "甲菜", "category": "素菜", "difficulty": "简单"}),
+            Document(page_content="乙" * 40, metadata={"dish_name": "乙菜", "category": "素菜", "difficulty": "简单"}),
+        ]
+        system.generation_module.generate_answer.return_value = "甲菜的做法【甲菜】"
+
+        _answer, sources, analysis = system.ask_question("怎么做", return_sources=True)
+
+        self.assertEqual([source["dish_name"] for source in sources], ["甲菜"])
+        self.assertIn("甲菜", analysis["context"])
+        self.assertNotIn("乙菜", analysis["context"])
+        self.assertEqual(analysis["citations"]["invalid"], [])
+        self.assertIn("甲菜", system.generation_module.generate_answer.call_args.args[1])
 
 
 if __name__ == "__main__":

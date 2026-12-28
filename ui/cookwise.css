@@ -23,6 +23,8 @@
 [data-testid="stMainBlockContainer"] { padding-block: clamp(56px, 8vh, 100px) 36px; }
 [data-testid="stButton"] button { border-radius: 14px; transition: .18s ease; }
 [data-testid="stButton"] button:focus-visible { outline: 3px solid var(--rose); outline-offset: 3px; }
+[data-testid="stButton"] button:disabled { cursor: not-allowed; opacity: .55; }
+.st-key-shortcuts button:disabled:hover { background: transparent; color: #634956; }
 
 /* Sidebar */
 [data-testid="stSidebar"] {
@@ -224,10 +226,15 @@
 /* Conversation and pinned composer */
 .chat-title { font: 600 20px var(--sans); letter-spacing: 0; gap: 4px; }
 .chat-title::before { width: 36px; }
+/* 流式输出结束前，Streamlit 可能暂时保留上一轮的控件。 */
+[data-testid="stApp"]:has(.chat-title.generating) :is(.st-key-ideas, .st-key-retry_last) { display: none; }
 [data-testid="stChatMessage"] { background: white; border-radius: 22px; padding: 20px; border: 1px solid var(--line); }
 [data-testid="stChatMessage"]:has([aria-label*="user"]) { background: #ffedf1; }
 [data-testid="stChatMessage"] [data-testid="stIconMaterial"] { color: var(--rose); }
 [data-testid="stChatMessage"] p { line-height: 1.8; }
+[data-testid="stApp"]:has(.st-key-show_details input:not(:checked)) [data-testid="stChatMessage"] [data-testid="stExpander"] {
+    display: none;
+}
 [data-testid="stBottom"] > div { background: linear-gradient(transparent, #fffbfc 30%); }
 [data-testid="stBottomBlockContainer"] { padding-block: 16px 36px; }
 [data-testid="stChatInput"] {
@@ -239,8 +246,13 @@
 }
 [data-testid="stChatInput"]:focus-within { border-color: #e86c8d; box-shadow: 0 5px 24px #c7446d21; }
 [data-testid="stChatInput"] > div { border: 0; background: white; padding: 4px; }
-[data-testid="stChatInput"] textarea { color: var(--ink); background: white; }
+[data-testid="stChatInput"] textarea { color: var(--ink); background: white; cursor: text; }
 [data-testid="stChatInput"] textarea::placeholder { color: #927b86; }
+[data-testid="stChatInput"] textarea:disabled {
+    color: var(--ink);
+    -webkit-text-fill-color: var(--ink);
+    cursor: text;
+}
 [data-testid="stChatInputSubmitButton"] {
     color: white;
     background: var(--rose);
@@ -250,6 +262,10 @@
 }
 [data-testid="stChatInputSubmitButton"]:disabled { background: #ed93ab; color: white; }
 [data-testid="stChatInputSubmitButton"]:enabled:hover { background: #b5325a; }
+[data-testid="stApp"]:has(.chat-title.generating) [data-testid="stChatInputSubmitButton"] {
+    background: #ed93ab;
+    cursor: not-allowed;
+}
 
 @media (max-height: 780px) {
     [data-testid="stMainBlockContainer"] { padding-block: 44px 18px; }

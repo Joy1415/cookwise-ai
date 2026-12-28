@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent if "__file__" in globals() else Path.cwd().parent
 sys.path.insert(0, str(ROOT))
 
-from config import DEFAULT_CONFIG
+from config import DEFAULT_CONFIG, resolve_model
 from rag_modules import DataPreparationModule
 
 # %% [markdown]
@@ -57,7 +57,7 @@ for c in sample_chunks:
 from langchain_huggingface import HuggingFaceEmbeddings
 
 emb = HuggingFaceEmbeddings(
-    model_name=DEFAULT_CONFIG.embedding_model,
+    model_name=resolve_model(DEFAULT_CONFIG.embedding_model),
     model_kwargs={"device": "cpu"},
     encode_kwargs={"normalize_embeddings": True},
 )

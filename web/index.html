@@ -24,6 +24,7 @@
   }
   button, textarea, input { font-family: inherit; }
   button { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
   button:focus-visible, textarea:focus-visible, input:focus-visible {
     outline: 3px solid var(--rose);
     outline-offset: 3px;
@@ -97,6 +98,11 @@
     font-size: 15px;
   }
   .shortcut:hover { background: #ffffffbf; color: var(--rose); }
+  .shortcut:disabled, .idea:disabled, .refresh:disabled {
+    opacity: .55;
+    cursor: not-allowed;
+  }
+  .shortcut:disabled:hover { background: transparent; color: #634956; }
   .shortcut svg, .library svg { width: 21px; height: 21px; color: #ce5678; flex-shrink: 0; }
   .library {
     margin-top: 14px;
@@ -252,6 +258,7 @@
     font-size: 14px;
   }
   .refresh:hover { background: #ffedf1; }
+  .refresh:disabled:hover { background: transparent; }
   .idea-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -300,6 +307,11 @@
     transform: translateY(-4px);
     box-shadow: 0 12px 24px #793e5515;
     border-color: #da7b9040;
+  }
+  .idea:disabled:hover {
+    transform: none;
+    box-shadow: none;
+    border-color: #5233400a;
   }
   .idea strong { display: block; font-size: 18px; margin-bottom: 6px; }
   .idea span { display: block; color: #725964; font-size: 14px; line-height: 1.5; }
@@ -519,7 +531,7 @@
         </div>
       </section>
 
-      <section id="chatView" class="hidden">
+      <section id="chatView" class="hidden" aria-busy="false">
         <div class="chat-title">CookWise <span>AI</span> · 烹饪助手</div>
         <div id="chat"></div>
       </section>
@@ -527,7 +539,7 @@
 
     <div class="composer-wrap">
       <form class="composer" id="form">
-        <textarea id="q" rows="1" placeholder="想吃什么？输入菜名或食材…" required></textarea>
+        <textarea id="q" rows="1" maxlength="500" placeholder="想吃什么？输入菜名或食材…" required></textarea>
         <button id="send" type="submit" aria-label="发送" disabled>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5"/></svg>
         </button>
@@ -546,8 +558,11 @@ const welcomeView = document.getElementById("welcomeView");
 const chatView = document.getElementById("chatView");
 const ideaGrid = document.getElementById("ideaGrid");
 const history = [];
+const CHAT_STORAGE_KEY = "cookwise.currentChat";
 let busy = false;
 let ideaIndex = 0;
+let requestSeq = 0;
+let activeRequest = null;
 // 与 api.py 的 MAX_HISTORY_MESSAGES、MAX_MESSAGE_CHARS 一致，超出会被服务端拒绝（422）
 const MAX_HISTORY_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 2000;
@@ -662,6 +677,7 @@ function renderIdeas() {
     const question = questions[ideaIndex % questions.length];
     return `<button class="idea" type="button" data-question="${escapeHtml(question)}"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(question)}</span></button>`;
   }).join("");
+  syncBusyControls();
 }
 
 function bubble(role) {
@@ -671,6 +687,57 @@ function bubble(role) {
   chat.appendChild(wrap);
   wrap.scrollIntoView({ block: "end" });
   return wrap.querySelector(".bubble");
+}
+
+function saveChat() {
+  try {
+    if (history.length) localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(history));
+    else localStorage.removeItem(CHAT_STORAGE_KEY);
+  } catch {
+    // 隐私模式或空间不足时，对话仍可继续，只是刷新后无法恢复
+  }
+}
+
+function loadChat() {
+  try {
+    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+    if (!raw) return [];
+    const data = JSON.parse(raw);
+    if (!Array.isArray(data)) return [];
+    return data.filter((msg) =>
+      msg
+      && (msg.role === "user" || msg.role === "assistant")
+      && typeof msg.content === "string"
+    );
+  } catch {
+    try {
+      localStorage.removeItem(CHAT_STORAGE_KEY);
+    } catch {
+      // 读不到存储时按没有历史对话处理
+    }
+    return [];
+  }
+}
+
+function renderSavedMessage(msg) {
+  const box = bubble(msg.role);
+  if (msg.role === "user") {
+    box.textContent = msg.content;
+    return;
+  }
+  box.innerHTML = renderMarkdown(msg.content) + (
+    msg.analysis
+      ? detailsHtml(msg.question || "", msg.analysis, msg.sources || [], msg.stats)
+      : ""
+  );
+}
+
+function restoreChat() {
+  const saved = loadChat();
+  if (!saved.length) return;
+  history.push(...saved);
+  setWelcome(false);
+  saved.forEach(renderSavedMessage);
 }
 
 function parseEvent(raw) {
@@ -697,6 +764,10 @@ function detailsHtml(question, analysis, sources, stats) {
   const sourceItems = (sources || []).map((src) =>
     `<li><strong>${escapeHtml(src.dish_name)}</strong>｜${escapeHtml(src.category || "")}｜难度：${escapeHtml(src.difficulty || "")}</li>`
   ).join("");
+  const citations = analysis.citations;
+  const citationInfo = citations?.invalid?.length
+    ? `<p class="error">以下引用不在参考食谱中：${escapeHtml(citations.invalid.join("、"))}</p>`
+    : citations ? `<p>回答引用：${escapeHtml(citations.cited.join("、") || "未标注")}</p>` : "";
   const stageRows = ((stats && stats.stages) || []).map((stage) => `
     <tr>
       <td>${escapeHtml(stage.stage)}</td>
@@ -718,6 +789,7 @@ function detailsHtml(question, analysis, sources, stats) {
       </ul>
       ${rows ? `<p><strong>2. 召回与排名</strong></p><table><thead><tr><th>菜品</th><th>章节</th><th>向量名次</th><th>BM25名次</th><th>RRF分数</th><th>重排分数</th><th>结果</th></tr></thead><tbody>${rows}</tbody></table>` : ""}
       ${sourceItems ? `<p><strong>3. 参考食谱</strong></p><ul>${sourceItems}</ul>` : ""}
+      ${citationInfo}
       ${stageRows ? `<p><strong>4. 耗时与 token</strong>（合计 ${escapeHtml(stats.total_seconds)} 秒，${escapeHtml(stats.total_tokens)} tokens）</p><table><thead><tr><th>阶段</th><th>耗时(秒)</th><th>输入tokens</th><th>输出tokens</th></tr></thead><tbody>${stageRows}</tbody></table>` : ""}
     </details>`;
 }
@@ -726,35 +798,64 @@ function syncSendState() {
   send.disabled = busy || !input.value.trim();
 }
 
-async function askQuestion(question) {
+function clearDraft() {
+  input.value = "";
+  input.style.height = "auto";
+}
+
+function syncBusyControls() {
+  document.getElementById("refresh").disabled = busy;
+  document.querySelectorAll(".shortcut, .idea").forEach((button) => {
+    button.disabled = busy;
+  });
+  chatView.setAttribute("aria-busy", String(busy));
+  syncSendState();
+}
+
+function setBusy(next) {
+  busy = next;
+  syncBusyControls();
+}
+
+function isCurrentRequest(seq) {
+  return seq === requestSeq;
+}
+
+async function askQuestion(question, fromInput = false) {
   const text = question.trim();
   if (!text || busy) return;
   closeNav();
   setWelcome(false);
-  busy = true;
-  input.value = "";
-  syncSendState();
+  const seq = ++requestSeq;
+  const controller = new AbortController();
+  activeRequest = controller;
+  if (fromInput) clearDraft();
+  setBusy(true);
   bubble("user").textContent = text;
   const box = bubble("assistant");
-  box.innerHTML = '<span class="status">正在翻找食谱…</span>';
+  box.innerHTML = '<span class="status" role="status">正在翻找食谱…</span>';
   let analysis = null;
   let sources = [];
+  let stats = null;
   let full = "";
 
   try {
     const resp = await fetch("/ask/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
       body: JSON.stringify({
-        question: text.slice(0, 500),
+        question: text,
         history: history
           .slice(-MAX_HISTORY_MESSAGES)
-          .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) })),
+          .map((m) => ({ role: m.role, content: Array.from(m.content).slice(0, MAX_MESSAGE_CHARS).join("") })),
       }),
     });
+    if (!isCurrentRequest(seq)) return;
     // 422、429 返回的是 JSON 而不是 SSE，不处理的话页面会一直空白
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
+      if (!isCurrentRequest(seq)) return;
       box.innerHTML = `<span class="error">请求失败（${resp.status}）：${escapeHtml(JSON.stringify(err.detail ?? err))}</span>`;
       return;
     }
@@ -764,8 +865,10 @@ async function askQuestion(question) {
 
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      if (!isCurrentRequest(seq)) return;
+      if (done) throw new Error("回答中断，请重新提问。");
+      // 先拼接再规范化，兼容 CRLF 恰好被拆到两个网络分片中的情况。
+      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
       // 一条 SSE 消息以空行结尾；网络分片可能把一条消息切开，所以先攒到 buffer 里
       let idx;
       while ((idx = buffer.indexOf("\n\n")) >= 0) {
@@ -779,25 +882,39 @@ async function askQuestion(question) {
           box.innerHTML = renderMarkdown(full);
           box.scrollIntoView({ block: "end" });
         } else if (event === "done") {
-          full = data.answer || full;
-          box.innerHTML = renderMarkdown(full) + (analysis ? detailsHtml(text, analysis, sources, data.stats) : "");
+          full = data.answer ?? full;
+          if (!full.trim()) throw new Error("没有收到回答，请重新提问。");
+          stats = data.stats;
+          if (analysis) analysis.citations = data.citations;
+          box.innerHTML = renderMarkdown(full) + (analysis ? detailsHtml(text, analysis, sources, stats) : "");
+          // 仅 done 表示回答完整。error 或连接提前关闭都不能把半截回答带入追问。
+          history.push(
+            { role: "user", content: text },
+            { role: "assistant", content: full, question: text, analysis, sources, stats },
+          );
+          saveChat();
+          return;
         } else if (event === "error") {
           box.innerHTML = `<span class="error">出错了：${escapeHtml(data.message)}（请求 ID：${escapeHtml(data.request_id)}）</span>`;
+          return;
         }
       }
     }
-    if (full) history.push({ role: "user", content: text }, { role: "assistant", content: full });
   } catch (err) {
+    if (!isCurrentRequest(seq) || err.name === "AbortError") return;
     box.innerHTML = `<span class="error">请求失败：${escapeHtml(err)}</span>`;
   } finally {
-    busy = false;
-    syncSendState();
-    input.focus();
+    if (isCurrentRequest(seq)) {
+      activeRequest = null;
+      setBusy(false);
+      input.focus();
+    }
   }
 }
 
 document.getElementById("greeting").textContent = greetingText();
 renderIdeas();
+restoreChat();
 fetch("/stats").then((resp) => resp.ok ? resp.json() : null).then((data) => {
   if (!data) return;
   document.getElementById("docCount").textContent = formatCount(data.total_documents);
@@ -808,11 +925,20 @@ document.getElementById("showDetails").addEventListener("change", (e) => {
   document.body.classList.toggle("hide-details", !e.target.checked);
 });
 document.getElementById("refresh").addEventListener("click", () => {
+  if (busy) return;
   ideaIndex += 1;
   renderIdeas();
 });
 document.getElementById("newChat").addEventListener("click", () => {
+  requestSeq += 1;
+  if (activeRequest) {
+    activeRequest.abort();
+    activeRequest = null;
+  }
+  clearDraft();
+  setBusy(false);
   history.length = 0;
+  saveChat();
   chat.innerHTML = "";
   setWelcome(true);
   closeNav();
@@ -836,16 +962,16 @@ input.addEventListener("input", () => {
   syncSendState();
 });
 input.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     form.requestSubmit();
   }
 });
 form.addEventListener("submit", (e) => {
   e.preventDefault();
-  askQuestion(input.value);
+  askQuestion(input.value, true);
 });
-syncSendState();
+syncBusyControls();
 </script>
 </body>
 </html>

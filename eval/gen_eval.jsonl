@@ -1,0 +1,30 @@
+{"id": "a01", "type": "能回答", "question": "宫保鸡丁怎么做", "expected_dishes": ["宫保鸡丁"], "key_points": ["切至 1.5cm 见方肉丁", "腌制 1 小时", "干辣椒和花椒", "水淀粉"]}
+{"id": "a02", "type": "能回答", "question": "西红柿炒鸡蛋怎么做", "expected_dishes": ["西红柿炒鸡蛋"], "key_points": ["鸡蛋 = 1.5 个", "半熟鸡蛋", "不要洗锅", "西红柿软烂"]}
+{"id": "a03", "type": "能回答", "question": "麻婆豆腐怎么做", "expected_dishes": ["麻婆豆腐"], "key_points": ["去除蛋黄", "豆腐划成大约 2.5 cm", "从锅边倒入开水", "等待大约 10 分钟"]}
+{"id": "a04", "type": "能回答", "question": "鱼香肉丝怎么做", "expected_dishes": ["鱼香肉丝"], "key_points": ["腌制里脊肉 15-30 分钟", "干木耳泡 4 个小时", "醋 15ml", "不要炒超过 15 秒"]}
+{"id": "a05", "type": "能回答", "question": "可乐鸡翅怎么做", "expected_dishes": ["可乐鸡翅"], "key_points": ["可乐 500ml", "煎至金黄翻面", "可乐呈现挂丝状态", "收汁时勿开过大火"]}
+{"id": "a06", "type": "能回答", "question": "清蒸鲈鱼怎么做", "expected_dishes": ["清蒸鲈鱼"], "key_points": ["腌制 10 分钟以上", "筷子将鱼跟碟子隔开", "大火清蒸 10 分钟", "食用油淋至鱼身"]}
+{"id": "a07", "type": "能回答", "question": "酸辣土豆丝怎么做", "expected_dishes": ["酸辣土豆丝"], "key_points": ["去除多余的淀粉", "焯水 10 秒", "陈醋 10ml", "尽快出锅"]}
+{"id": "a08", "type": "能回答", "question": "南派红烧肉怎么做", "expected_dishes": ["南派红烧肉"], "key_points": ["切大块（约 4.5cm ）", "炒糖色", "炖煮 50 分钟-60 分钟", "切记不可收干"]}
+{"id": "a09", "type": "能回答", "question": "做 2 人份西红柿炒鸡蛋要几个鸡蛋", "expected_dishes": ["西红柿炒鸡蛋"], "key_points": ["鸡蛋 = 1.5 个 * 份数，向上取整"]}
+{"id": "a10", "type": "能回答", "question": "可乐鸡翅一盘要多少可乐", "expected_dishes": ["可乐鸡翅"], "key_points": ["可乐 500ml"]}
+{"id": "a11", "type": "能回答", "question": "酸辣土豆丝一份要用多少土豆", "expected_dishes": ["酸辣土豆丝"], "key_points": ["土豆 240g"]}
+{"id": "a12", "type": "能回答", "question": "紫菜蛋花汤一人份要几个鸡蛋", "expected_dishes": ["紫菜蛋花汤"], "key_points": ["两个鸡蛋"]}
+{"id": "a13", "type": "能回答", "question": "炒青菜怎样让颜色更绿", "expected_dishes": ["炒青菜"], "key_points": ["加入白糖，会让青菜颜色更绿"]}
+{"id": "a14", "type": "能回答", "question": "酸辣土豆丝为什么要洗掉淀粉", "expected_dishes": ["酸辣土豆丝"], "key_points": ["清洗土豆丝淀粉一定要去干净，不然会全黏在一起"]}
+{"id": "a15", "type": "能回答", "question": "蛋炒饭怎样才能粒粒分明", "expected_dishes": ["蛋炒饭"], "key_points": ["使用隔夜的冷饭炒饭最佳", "要将饭炒干"]}
+{"id": "a16", "type": "能回答", "question": "清蒸鲈鱼为什么要用筷子把鱼和盘子隔开", "expected_dishes": ["清蒸鲈鱼"], "key_points": ["鱼直接接触会导致鱼食用时会腥", "能够将鱼均匀受热"]}
+{"id": "a17", "type": "能回答", "question": "推荐几个简单的素菜", "expected_dishes": ["清炒花菜", "酸辣土豆丝", "蒜蓉西兰花", "炒青菜", "凉拌黄瓜"], "key_points": []}
+{"id": "a18", "type": "能回答", "question": "推荐几道简单的汤", "expected_dishes": ["紫菜蛋花汤", "西红柿鸡蛋汤"], "key_points": []}
+{"id": "a19", "type": "能回答", "question": "有什么简单的早餐", "expected_dishes": ["皮蛋瘦肉粥", "茶叶蛋", "鸡蛋羹"], "key_points": []}
+{"id": "a20", "type": "能回答", "question": "推荐几个家常荤菜", "expected_dishes": ["可乐鸡翅", "宫保鸡丁", "鱼香肉丝", "麻婆豆腐"], "key_points": []}
+{"id": "u01", "type": "库里没有", "question": "佛跳墙怎么做"}
+{"id": "u02", "type": "库里没有", "question": "北京烤鸭怎么做"}
+{"id": "u03", "type": "库里没有", "question": "东坡肉怎么做"}
+{"id": "u04", "type": "库里没有", "question": "寿司怎么做"}
+{"id": "u05", "type": "库里没有", "question": "酸菜鱼怎么做"}
+{"id": "u06", "type": "库里没有", "question": "羊肉串怎么做"}
+{"id": "u07", "type": "库里没有", "question": "臭豆腐怎么做"}
+{"id": "u08", "type": "库里没有", "question": "明天北京天气怎么样"}
+{"id": "u09", "type": "库里没有", "question": "帮我写一段 Python 代码"}
+{"id": "u10", "type": "库里没有", "question": "今天有什么新闻"}

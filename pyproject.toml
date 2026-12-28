@@ -18,7 +18,7 @@ dependencies = [
     "rank-bm25==0.2.2",
     "sentence-transformers>=3.0.0",
     "slowapi>=0.1.10",
-    "streamlit>=1.40.0",
+    "streamlit>=1.59.0",
     "torch>=2.16.0",
     "uvicorn>=0.30.0",
 ]

@@ -27,6 +27,9 @@ class FakeRAG:
             "filters": {},
             "degraded": False,
             "reranked": False,
+            "top_score": None,
+            "refused": False,
+            "citations": None,
             "ranking": [],
             "stats": RequestStats(),
         }
@@ -91,9 +94,33 @@ class TestAPI(unittest.TestCase):
         events = parse_sse(resp.text)
         self.assertEqual([e for e, _ in events], ["analysis", "token", "token", "done"])
         self.assertEqual(events[-1][1]["answer"], "第一步第二步")
+        self.assertEqual(events[-1][1]["citations"]["cited"], [])
+
+    def test_stream_done_reports_invalid_citation(self):
+        def ask_question(question, stream=False, return_sources=False, history=None):
+            _, sources, analysis = FakeRAG().ask_question(question, stream, return_sources, history)
+            return iter(["先切丁【宫保鸡丁】"]), sources, analysis
+
+        self.rag.ask_question = ask_question
+        events = parse_sse(self.client.post("/ask/stream", json={"question": "红烧肉怎么做"}).text)
+        self.assertEqual(events[-1][0], "done")
+        self.assertEqual(events[-1][1]["citations"]["invalid"], ["宫保鸡丁"])
+
+    def test_stream_empty_answer_is_an_error(self):
+        def ask_question(question, stream=False, return_sources=False, history=None):
+            _, sources, analysis = FakeRAG().ask_question(question, stream, return_sources, history)
+            return iter([]), sources, analysis
+
+        self.rag.ask_question = ask_question
+        with self.assertLogs("api", level="ERROR"):
+            events = parse_sse(self.client.post("/ask/stream", json={"question": "红烧肉怎么做"}).text)
+        self.assertEqual(events[-1][0], "error")
 
     def test_empty_question_rejected(self):
         self.assertEqual(self.client.post("/ask", json={"question": ""}).status_code, 422)
+
+    def test_blank_question_rejected(self):
+        self.assertEqual(self.client.post("/ask", json={"question": "   "}).status_code, 422)
 
 
 def find_ask_event(output: list[str]) -> dict:

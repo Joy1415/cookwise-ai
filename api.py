@@ -24,12 +24,13 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 from config import DEFAULT_CONFIG, RAGConfig
+from rag_modules.citations import validate_answer
 from rag_modules.observability import log_event, request_id_var, setup_logging
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,13 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
     history: list[Message] = Field(default_factory=list, max_length=MAX_HISTORY_MESSAGES)
 
+    @field_validator("question")
+    @classmethod
+    def non_blank_question(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("问题不能为空")
+        return value.strip()
+
 
 def _sse(event: str, data: dict) -> str:
     """
@@ -71,6 +79,9 @@ def _public_analysis(analysis: dict, sources: list[dict]) -> dict:
         "filters": analysis["filters"],
         "degraded": analysis["degraded"],
         "reranked": analysis["reranked"],
+        "top_score": analysis["top_score"],
+        "refused": analysis["refused"],
+        "citations": analysis.get("citations"),
         "ranking": analysis["ranking"][:15],
         "sources": sources,
     }
@@ -85,7 +96,7 @@ def create_app(rag=None, config: RAGConfig | None = None) -> FastAPI:
     """
     Args:
         rag: 已初始化的 RecipeRAGSystem；为 None 时在启动阶段创建（测试时可注入假对象）
-        config: 限流用的配置，默认 DEFAULT_CONFIG（测试时可传入不同配置）
+        config: 限流和启动时创建 RAG 系统使用的配置，默认 DEFAULT_CONFIG
     """
     config = config or DEFAULT_CONFIG
 
@@ -94,7 +105,7 @@ def create_app(rag=None, config: RAGConfig | None = None) -> FastAPI:
         if app.state.rag is None:
             from main import RecipeRAGSystem
 
-            system = RecipeRAGSystem()
+            system = RecipeRAGSystem(config)
             system.initialize_system()
             system.build_knowledge_base()
             app.state.rag = system
@@ -130,6 +141,8 @@ def create_app(rag=None, config: RAGConfig | None = None) -> FastAPI:
             route=analysis["route"],
             degraded=analysis["degraded"],
             reranked=analysis["reranked"],
+            top_score=analysis["top_score"],
+            refused=analysis["refused"],
             dishes=[s["dish_name"] for s in sources],
             question_chars=len(req.question),
             history_len=len(req.history),
@@ -190,8 +203,12 @@ def create_app(rag=None, config: RAGConfig | None = None) -> FastAPI:
                     parts.append(text)
                     yield _sse("token", {"text": text})
 
+                answer = "".join(parts)
+                citations = validate_answer(answer, sources, refused=analysis["refused"])
+                analysis["citations"] = citations
+
                 _log_ask(req, analysis, sources)
-                yield _sse("done", {"answer": "".join(parts), "stats": analysis["stats"].to_dict()})
+                yield _sse("done", {"answer": answer, "citations": citations, "stats": analysis["stats"].to_dict()})
             except Exception:
                 logger.exception("流式问答失败")
                 yield _sse("error", {"message": "服务内部错误", "request_id": request_id_var.get()})
