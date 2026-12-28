@@ -4,7 +4,9 @@
 
 基于检索增强生成（RAG）的智能食谱问答与烹饪助手：混合检索 + Cross-Encoder 重排 + 单次 LLM 联合查询分析 + 多轮对话，提供命令行、Streamlit、FastAPI（SSE 流式）三种入口，并配有检索评测与单元测试。
 
-![检索详情面板](docs/images/retrieval_details.png)
+![网页首页](docs/images/home.png)
+
+![检索详情](docs/images/retrieval_details.png)
 
 ## 功能特性
 
