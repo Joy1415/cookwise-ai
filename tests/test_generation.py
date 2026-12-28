@@ -107,7 +107,7 @@ class TestSetupLLM(unittest.TestCase):
     @patch("rag_modules.generation_integration.ChatOpenAI")
     def test_empty_api_key_is_rejected(self, chat_openai):
         with self.assertRaises(ValueError):
-            GenerationIntegrationModule(api_key=SecretStr(""))
+            GenerationIntegrationModule(api_key=SecretStr(""), base_url="http://example.test")
         chat_openai.assert_not_called()
 
 

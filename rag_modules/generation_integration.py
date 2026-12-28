@@ -170,8 +170,9 @@ class GenerationIntegrationModule:
         temperature: float = 0.1,
         max_tokens: int = 2048,
         max_context_length: int = 4000,
+        *,
         api_key: SecretStr | None = None,
-        base_url: str = "https://api.deepseek.com",
+        base_url: str,
         timeout: float = 60.0,
         max_retries: int = 2,
     ):
@@ -184,7 +185,7 @@ class GenerationIntegrationModule:
             max_tokens: 最大token数
             max_context_length: 传给 LLM 的食谱上下文最大字符数
             api_key: LLM 的 API Key
-            base_url: OpenAI 兼容接口地址
+            base_url: OpenAI 兼容接口地址，统一从配置传入
             timeout: 单次请求超时秒数
             max_retries: 失败重试次数
         """
