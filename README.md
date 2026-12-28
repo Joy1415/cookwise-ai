@@ -56,7 +56,9 @@ cookwise-ai/
 ├── notebooks/rag_walkthrough.py  # 原理拆解：逐步打印分块、向量、BM25、RRF、过滤的中间结果
 ├── scripts/download_models.py    # 从 ModelScope 下载模型（HuggingFace 访问慢时使用）
 ├── tests/                        # 单元测试（不需要 API Key 和模型）
-├── web/index.html                # 调用 SSE 接口的极简前端
+├── web/index.html                # 调用 SSE 接口的网页前端
+├── ui/                           # 网页和 Streamlit 共用的样式与插画
+├── .streamlit/config.toml        # Streamlit 主题
 ├── main.py                       # RAG 主流程 + 命令行入口
 ├── app.py                        # Streamlit 入口
 ├── api.py                        # FastAPI 入口
@@ -84,7 +86,6 @@ uv 会按 `.python-version` 准备 Python 3.12，在 `.venv` 里安装 `uv.lock`
 Copy-Item .env.example .env   # 然后填入 DEEPSEEK_API_KEY
 ```
 
-要把接口部署出去时，再在 `.env` 里设置 `COOKWISE_API_KEY`（见下文「API」一节）。
 
 DeepSeek 兼容 OpenAI 协议，代码里直接用 `ChatOpenAI`，只把 `base_url` 换成 `https://api.deepseek.com`。
 
@@ -142,7 +143,6 @@ docker compose ps              # 两个服务都显示 (healthy) 即可使用
 | 防护 | 配置 | 超出时 |
 |---|---|---|
 | 输入长度：问题最多 500 字，历史最多 20 条、每条最多 2000 字 | 写在 `api.py` | 422 |
-| API Key：请求头 `X-API-Key` 必须和配置一致 | `COOKWISE_API_KEY`，不设置则不鉴权（只适合本机开发） | 401 |
 | 按 IP 限流 | `COOKWISE_RATE_LIMIT`，默认 `10/minute` | 429 |
 
 出错时只返回「服务内部错误」和请求 ID，异常详情写在日志里，用请求 ID 查找。

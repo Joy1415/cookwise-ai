@@ -41,7 +41,7 @@ class FailingRAG:
 
 
 def make_client(rag=None, **config_fields) -> TestClient:
-    # _env_file=None：不读本机 .env，否则本机设了 COOKWISE_API_KEY 时测试会全部变成 401
+    # _env_file=None：不读本机 .env，限流等配置只看测试自己传入的值
     config = RAGConfig(_env_file=None, **config_fields)
     return TestClient(create_app(rag or FakeRAG(), config))
 
@@ -61,6 +61,14 @@ class TestAPI(unittest.TestCase):
 
     def test_health(self):
         self.assertEqual(self.client.get("/health").json(), {"status": "ok", "ready": True})
+
+    def test_index_and_ui_assets(self):
+        page = self.client.get("/")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("今天吃", page.text)
+        self.assertEqual(self.client.get("/ui/chef.svg").status_code, 200)
+        self.assertEqual(self.client.get("/ui/secret.txt").status_code, 404)
+        self.assertEqual(self.client.get("/stats").json(), {"total_documents": 0, "total_chunks": 0})
 
     def test_ask_returns_answer_sources_and_stats(self):
         resp = self.client.post(
@@ -138,32 +146,6 @@ class TestInputLimits(unittest.TestCase):
         history = [{"role": "assistant", "content": "字" * (MAX_MESSAGE_CHARS + 1)}]
         resp = self.client.post("/ask", json={"question": "红烧肉怎么做", "history": history})
         self.assertEqual(resp.status_code, 422)
-
-
-class TestApiKey(unittest.TestCase):
-    def setUp(self):
-        self.client = make_client(api_key="test-key")
-
-    def test_missing_key_rejected(self):
-        self.assertEqual(self.client.post("/ask", json={"question": "红烧肉怎么做"}).status_code, 401)
-
-    def test_wrong_key_rejected(self):
-        resp = self.client.post("/ask", json={"question": "红烧肉怎么做"}, headers={"X-API-Key": "wrong"})
-        self.assertEqual(resp.status_code, 401)
-
-    def test_correct_key_accepted(self):
-        resp = self.client.post("/ask", json={"question": "红烧肉怎么做"}, headers={"X-API-Key": "test-key"})
-        self.assertEqual(resp.status_code, 200)
-
-    def test_stream_requires_key(self):
-        self.assertEqual(self.client.post("/ask/stream", json={"question": "红烧肉怎么做"}).status_code, 401)
-
-    def test_health_does_not_require_key(self):
-        self.assertEqual(self.client.get("/health").status_code, 200)
-
-    def test_no_key_configured_allows_requests(self):
-        resp = make_client().post("/ask", json={"question": "红烧肉怎么做"})
-        self.assertEqual(resp.status_code, 200)
 
 
 class TestRateLimit(unittest.TestCase):

@@ -68,8 +68,6 @@ class RAGConfig(BaseSettings):
     # 日志级别：DEBUG / INFO / WARNING / ERROR
     log_level: str = "INFO"
 
-    # API 鉴权：设置后，/ask、/ask/stream 必须带 X-API-Key 请求头
-    api_key: SecretStr | None = None
     # 限流规则，格式见 slowapi 文档，例如 "10/minute"
     rate_limit: str = "10/minute"
 
@@ -80,7 +78,7 @@ class RAGConfig(BaseSettings):
 
     def to_dict(self) -> dict[str, Any]:
         """转换为字典（不含密钥）"""
-        return self.model_dump(exclude={"deepseek_api_key", "api_key"})
+        return self.model_dump(exclude={"deepseek_api_key"})
 
 
 # 默认配置实例

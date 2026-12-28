@@ -3,9 +3,11 @@ CookWise AI - FastAPI 后端
 
 接口：
 - GET  /health        健康检查
+- GET  /stats         食谱知识库数量，供网页侧栏展示
 - POST /ask           一次性返回完整回答（JSON）
 - POST /ask/stream    SSE 流式返回：analysis → token × N → done
-- GET  /              简单的网页前端（web/index.html），演示前后端分离 + SSE
+- GET  /              网页前端（web/index.html），演示前后端分离 + SSE
+- GET  /ui/{name}     前端插画（chef / noodles / ingredients）
 
 启动：
     uvicorn api:app --host 0.0.0.0 --port 8000
@@ -14,14 +16,13 @@ CookWise AI - FastAPI 后端
 import json
 import logging
 import re
-import secrets
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from slowapi import Limiter
@@ -34,6 +35,8 @@ from rag_modules.observability import log_event, request_id_var, setup_logging
 logger = logging.getLogger(__name__)
 
 WEB_INDEX = Path(__file__).resolve().parent / "web" / "index.html"
+UI_DIR = Path(__file__).resolve().parent / "ui"
+UI_ASSETS = {"chef.svg", "noodles.svg", "ingredients.svg"}
 # 客户端传来的请求 ID 会原样写进日志，只接受短的安全字符，其余情况重新生成
 REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
 # 生成时只用最近 6 条、每条前 300 字（见 _format_history），这里只拦恶意的超长请求
@@ -82,11 +85,9 @@ def create_app(rag=None, config: RAGConfig | None = None) -> FastAPI:
     """
     Args:
         rag: 已初始化的 RecipeRAGSystem；为 None 时在启动阶段创建（测试时可注入假对象）
-        config: 鉴权和限流用的配置，默认 DEFAULT_CONFIG（测试时可传入不同配置）
+        config: 限流用的配置，默认 DEFAULT_CONFIG（测试时可传入不同配置）
     """
     config = config or DEFAULT_CONFIG
-    if config.api_key is None:
-        logger.warning("未设置 COOKWISE_API_KEY，接口不做鉴权，只适合本机开发")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -106,14 +107,6 @@ def create_app(rag=None, config: RAGConfig | None = None) -> FastAPI:
     limiter = Limiter(key_func=get_remote_address)
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limited)
-
-    def verify_api_key(x_api_key: Annotated[str | None, Header()] = None) -> None:
-        if config.api_key is None:
-            return
-        # compare_digest 的耗时和内容无关，防止逐字符猜 Key；先转字节，否则非 ASCII 的请求头会抛 TypeError
-        expected = config.api_key.get_secret_value().encode()
-        if x_api_key is None or not secrets.compare_digest(x_api_key.encode(), expected):
-            raise HTTPException(status_code=401, detail="无效的 API Key")
 
     @app.middleware("http")
     async def add_request_id(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
@@ -147,11 +140,21 @@ def create_app(rag=None, config: RAGConfig | None = None) -> FastAPI:
     def health():
         return {"status": "ok", "ready": app.state.rag is not None}
 
+    @app.get("/stats")
+    def stats():
+        rag = app.state.rag
+        data = getattr(rag, "data_module", None) if rag is not None else None
+        summary = data.get_statistics() if data is not None else {}
+        return {
+            "total_documents": summary.get("total_documents", 0),
+            "total_chunks": summary.get("total_chunks", 0),
+        }
+
     # 用普通 def 而不是 async def：ask_question 是同步阻塞调用（LLM 请求、模型推理），
     # FastAPI 会把 def 接口放进线程池执行，不会卡住事件循环
     # @limiter.limit 要写在 @app.post 下面：先给函数套上限流，再注册路由；
     # slowapi 靠名为 request 的 Request 参数拿客户端 IP
-    @app.post("/ask", dependencies=[Depends(verify_api_key)])
+    @app.post("/ask")
     @limiter.limit(config.rate_limit)
     def ask(request: Request, req: AskRequest):
         try:
@@ -171,7 +174,7 @@ def create_app(rag=None, config: RAGConfig | None = None) -> FastAPI:
             "stats": analysis["stats"].to_dict(),
         }
 
-    @app.post("/ask/stream", dependencies=[Depends(verify_api_key)])
+    @app.post("/ask/stream")
     @limiter.limit(config.rate_limit)
     def ask_stream(request: Request, req: AskRequest):
         def events() -> Iterator[str]:
@@ -203,6 +206,12 @@ def create_app(rag=None, config: RAGConfig | None = None) -> FastAPI:
     @app.get("/", include_in_schema=False)
     def index():
         return FileResponse(WEB_INDEX)
+
+    @app.get("/ui/{name}", include_in_schema=False)
+    def ui_asset(name: str):
+        if name not in UI_ASSETS:
+            raise HTTPException(status_code=404, detail="Not Found")
+        return FileResponse(UI_DIR / name, media_type="image/svg+xml")
 
     return app
 

@@ -3,49 +3,674 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CookWise AI</title>
+<title>CookWise AI 智能烹饪助手</title>
 <style>
-  body { font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; max-width: 820px; margin: 0 auto; padding: 24px; background: #fafafa; color: #222; }
-  h1 { font-size: 22px; }
-  #chat { display: flex; flex-direction: column; gap: 12px; margin-bottom: 96px; }
-  .msg { padding: 12px 16px; border-radius: 10px; white-space: pre-wrap; line-height: 1.6; }
-  .user { align-self: flex-end; background: #dbeafe; }
-  .assistant { background: #fff; border: 1px solid #e5e7eb; }
-  .meta { font-size: 12px; color: #6b7280; margin-top: 8px; white-space: normal; }
-  form { position: fixed; bottom: 0; left: 0; right: 0; display: flex; gap: 8px; padding: 16px; background: #fafafa; justify-content: center; }
-  input { width: min(680px, 70vw); padding: 10px 12px; font-size: 15px; border: 1px solid #d1d5db; border-radius: 8px; }
-  #key { width: 180px; }
-  button { padding: 10px 18px; font-size: 15px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; cursor: pointer; }
-  button:disabled { background: #9ca3af; }
+  :root {
+    --ink: #422b36;
+    --muted: #846b76;
+    --rose: #d9406b;
+    --line: #f2dfe4;
+    --content: 1160px;
+    --gutter: clamp(24px, 4.5vw, 64px);
+    --sans: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+    --sidebar: 248px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    color: var(--ink);
+    font-family: var(--sans);
+    background: radial-gradient(ellipse at top right, #fff0f3, transparent 62%), #fffbfc;
+  }
+  button, textarea, input { font-family: inherit; }
+  button { cursor: pointer; }
+  button:focus-visible, textarea:focus-visible, input:focus-visible {
+    outline: 3px solid var(--rose);
+    outline-offset: 3px;
+  }
+
+  .app { display: flex; min-height: 100vh; }
+  .sidebar {
+    width: var(--sidebar);
+    flex-shrink: 0;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow: auto;
+    background: linear-gradient(165deg, #fff3f5, #ffedf1);
+    border-right: 1px solid var(--line);
+    padding: 22px 16px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .brand, .chat-title {
+    display: flex;
+    align-items: center;
+    font: 700 27px Georgia, serif;
+    letter-spacing: -.8px;
+    color: var(--ink);
+  }
+  .brand { margin: 4px 4px 14px; }
+  .brand::before, .chat-title::before {
+    content: "";
+    width: 42px;
+    flex-shrink: 0;
+    aspect-ratio: 1;
+    background: url("/ui/chef.svg") center / contain no-repeat;
+    margin-right: 11px;
+    filter: drop-shadow(0 5px 6px #cb305526);
+  }
+  .brand span, .chat-title span { color: var(--rose); margin-left: 5px; }
+  .new-chat {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 48px;
+    border: 0;
+    border-radius: 14px;
+    color: #fff;
+    font-weight: 600;
+    background: linear-gradient(110deg, #ee718c, #df4e77);
+    box-shadow: 0 7px 17px #d4496d2b;
+  }
+  .new-chat:hover { filter: brightness(.94); }
+  .side-label {
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 13px;
+    margin: 16px 0 4px 8px;
+  }
+  .shortcut {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 45px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 14px;
+    background: transparent;
+    color: #634956;
+    text-align: left;
+    font-size: 15px;
+  }
+  .shortcut:hover { background: #ffffffbf; color: var(--rose); }
+  .shortcut svg, .library svg { width: 21px; height: 21px; color: #ce5678; flex-shrink: 0; }
+  .library {
+    margin-top: 14px;
+    background: #ffffffb3;
+    border: 1px solid #fff;
+    border-radius: 18px;
+    padding: 18px;
+    box-shadow: 0 5px 20px #b3637e0c;
+  }
+  .library h2 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 14px;
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .stats { display: flex; text-align: center; color: var(--muted); font-size: 13px; }
+  .stats div { flex: 1; }
+  .stats div + div { border-left: 1px solid var(--line); }
+  .stats b { display: block; color: var(--ink); font: 600 25px/1.4 var(--sans); margin-bottom: 3px; }
+  .details-toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 10px 6px 0;
+    color: #6f5260;
+    font-size: 14px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .details-toggle input { position: absolute; opacity: 0; pointer-events: none; }
+  .switch {
+    width: 36px;
+    height: 20px;
+    border-radius: 999px;
+    background: #e7c5cf;
+    position: relative;
+    flex-shrink: 0;
+    transition: .18s ease;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    transition: .18s ease;
+  }
+  .details-toggle input:checked + .switch { background: var(--rose); }
+  .details-toggle input:checked + .switch::after { transform: translateX(16px); }
+  .details-toggle input:focus-visible + .switch { outline: 3px solid var(--rose); outline-offset: 3px; }
+
+  .main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .menu-btn {
+    display: none;
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    z-index: 20;
+    width: 42px;
+    height: 42px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: #fff;
+    color: var(--ink);
+  }
+  .stage {
+    width: min(var(--content), 100%);
+    margin: 0 auto;
+    padding: clamp(56px, 8vh, 100px) var(--gutter) 140px;
+    flex: 1;
+  }
+  .welcome {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: 30px;
+    padding: 32px 6%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: clamp(246px, 31vh, 342px);
+    background: linear-gradient(108deg, #ffedf0 5%, #ffdee5 66%, #ffcfda);
+  }
+  .welcome::after, .welcome::before { content: ""; position: absolute; z-index: -1; }
+  .welcome::before {
+    width: 45%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    top: 11%;
+    right: 4%;
+    background: linear-gradient(#fff4e8a6, #fff0e233);
+  }
+  .welcome::after {
+    inset: 4% 1% 1% 47%;
+    background: url("/ui/noodles.svg") center / contain no-repeat;
+  }
+  .greeting { color: #ab4264; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .welcome h1 {
+    width: fit-content;
+    color: var(--ink);
+    font-size: clamp(36px, 4vw, 64px);
+    line-height: 1.27;
+    letter-spacing: .02em;
+    padding: 14px 0 21px;
+    margin: 0;
+    font-weight: 800;
+  }
+  .welcome h1 span { color: var(--rose); position: relative; }
+  .welcome h1 span::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 100%;
+    width: 79%;
+    height: .18em;
+    border-top: .075em solid #f797aa;
+    border-radius: 50%;
+    transform: rotate(-4deg);
+  }
+  .subtitle { color: #78525f; font-size: clamp(15px, 1.2vw, 18px); line-height: 1.7; max-width: 49%; }
+
+  .ideas { margin-top: clamp(10px, 2.4vh, 28px); }
+  .ideas-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .ideas-head h2 {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin: 0;
+    font-size: 21px;
+  }
+  .ideas-head svg { color: var(--rose); width: 22px; height: 22px; }
+  .refresh {
+    border: 0;
+    background: transparent;
+    color: var(--rose);
+    border-radius: 14px;
+    padding: 8px 12px;
+    font-size: 14px;
+  }
+  .refresh:hover { background: #ffedf1; }
+  .idea-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .idea {
+    --tint: #ffede7;
+    --art: 0%;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+    padding: clamp(14px, 1.55vw, 23px);
+    min-height: clamp(182px, 21vh, 220px);
+    text-align: left;
+    border: 1px solid #5233400a;
+    border-radius: 22px;
+    background: linear-gradient(125deg, #ffffff50, transparent), var(--tint);
+    color: var(--ink);
+    transition: .18s ease;
+  }
+  .idea:nth-child(2) { --tint: #edf6e7; --art: 33.333%; }
+  .idea:nth-child(3) { --tint: #fff3da; --art: 66.667%; }
+  .idea:nth-child(4) { --tint: #f8ebf5; --art: 100%; }
+  .idea::before {
+    content: "";
+    width: clamp(68px, 8.5vh, 92px);
+    aspect-ratio: 1;
+    background: url("/ui/ingredients.svg") var(--art) center / 400% 100% no-repeat;
+    transform: translateX(-6%);
+  }
+  .idea::after {
+    content: "↗";
+    color: #765562;
+    background: #ffffffb0;
+    font: 19px/30px var(--sans);
+    text-align: center;
+    border-radius: 50%;
+    width: 30px;
+    position: absolute;
+    right: 15px;
+    top: 15px;
+  }
+  .idea:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 12px 24px #793e5515;
+    border-color: #da7b9040;
+  }
+  .idea strong { display: block; font-size: 18px; margin-bottom: 6px; }
+  .idea span { display: block; color: #725964; font-size: 14px; line-height: 1.5; }
+
+  .chat-title { font: 600 20px var(--sans); letter-spacing: 0; gap: 4px; margin-bottom: 18px; }
+  .chat-title::before { width: 36px; }
+  #chat { display: flex; flex-direction: column; gap: 14px; }
+  .msg {
+    display: grid;
+    grid-template-columns: 36px 1fr;
+    gap: 12px;
+    align-items: start;
+  }
+  .avatar {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: #fff;
+    border: 1px solid var(--line);
+    color: var(--rose);
+  }
+  .avatar svg { width: 18px; height: 18px; }
+  .bubble {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    padding: 16px 20px;
+    line-height: 1.8;
+  }
+  .msg.user .bubble { background: #ffedf1; }
+  .bubble p { margin: 0 0 .7em; }
+  .bubble p:last-child { margin-bottom: 0; }
+  .bubble ul, .bubble ol { margin: .3em 0 .8em; padding-left: 1.3em; }
+  .bubble h1, .bubble h2, .bubble h3 { margin: .4em 0; font-size: 1.05em; }
+  .bubble code { background: #fff5f7; padding: 0 4px; border-radius: 4px; }
+  .bubble blockquote {
+    margin: .6em 0;
+    padding: 2px 0 2px 12px;
+    border-left: 3px solid #f2c6d1;
+    color: #6f5260;
+  }
+  .status { color: var(--muted); }
+  .error { color: #b4234d; }
+  .details {
+    margin-top: 12px;
+    border-top: 1px dashed var(--line);
+    padding-top: 10px;
+    font-size: 13px;
+    color: #6f5260;
+  }
+  .details summary { cursor: pointer; color: var(--rose); font-weight: 600; }
+  .details table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 12px; }
+  .details th, .details td { border-bottom: 1px solid var(--line); padding: 6px 4px; text-align: left; }
+  body.hide-details .details { display: none; }
+
+  .composer-wrap {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    background: linear-gradient(transparent, #fffbfc 30%);
+    padding: 16px var(--gutter) 36px;
+  }
+  .composer {
+    width: min(var(--content), 100%);
+    margin: 0 auto;
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    border: 1px solid #f2c6d1;
+    border-radius: 24px;
+    padding: 12px 16px;
+    background: #fff;
+    box-shadow: 0 7px 32px #a9426312;
+  }
+  .composer:focus-within { border-color: #e86c8d; box-shadow: 0 5px 24px #c7446d21; }
+  .composer textarea {
+    flex: 1;
+    border: 0;
+    resize: none;
+    min-height: 28px;
+    max-height: 140px;
+    padding: 6px 4px;
+    font-size: 15px;
+    color: var(--ink);
+    background: transparent;
+    outline: none;
+  }
+  .composer textarea::placeholder { color: #927b86; }
+  .composer button {
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--rose);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  .composer button:disabled { background: #ed93ab; }
+  .composer button:enabled:hover { background: #b5325a; }
+  .composer button svg { width: 18px; height: 18px; }
+
+  .hidden { display: none !important; }
+  .backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: #422b3640;
+    z-index: 15;
+  }
+
+  @media (max-width: 980px) {
+    .idea-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .idea { min-height: 132px; gap: 8px; }
+    .idea::before { width: 56px; }
+  }
+  @media (max-width: 860px) {
+    .menu-btn { display: grid; place-items: center; }
+    .sidebar {
+      position: fixed;
+      inset: 0 auto 0 0;
+      z-index: 18;
+      transform: translateX(-105%);
+      transition: transform .2s ease;
+      box-shadow: 12px 0 32px #793e5518;
+    }
+    body.nav-open .sidebar { transform: none; }
+    body.nav-open .backdrop { display: block; }
+    body.nav-open .menu-btn { display: none; }
+    .stage { padding-top: 72px; }
+  }
+  @media (max-width: 640px) {
+    :root { --gutter: 16px; }
+    .welcome { min-height: 202px; padding: 22px 18px; border-radius: 22px; }
+    .welcome::before { top: 25%; right: -3%; width: 52%; }
+    .welcome::after { inset: 20% -5% 0 47%; }
+    .welcome h1 { font-size: clamp(24px, 6.8vw, 35px); padding: 17px 0; }
+    .greeting { font-size: 13px; }
+    .subtitle { font-size: 13px; max-width: 46%; }
+    .ideas { margin-top: 4px; }
+    .idea-grid { gap: 10px; }
+    .ideas-head h2 { font-size: 18px; }
+    .idea { border-radius: 17px; padding: 12px; }
+    .idea::after { top: 12px; right: 12px; width: 24px; line-height: 24px; }
+    .idea span { font-size: 13px; }
+    .idea strong { font-size: 16px; }
+    .composer-wrap { padding-bottom: 14px; }
+    .composer { padding: 7px; border-radius: 18px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .idea, .switch, .switch::after, .sidebar { transition: none; }
+    .idea:hover { transform: none; }
+  }
 </style>
 </head>
 <body>
-<h1>🍳 CookWise AI · 今天吃什么？</h1>
-<div id="chat"></div>
-<form id="form">
-  <input id="key" type="password" placeholder="API Key（服务端没设置就留空）" autocomplete="off">
-  <input id="q" placeholder="例如：推荐几个简单的素菜" autocomplete="off" required>
-  <button id="send">发送</button>
-</form>
+<div class="app">
+  <button class="menu-btn" id="menu" type="button" aria-label="打开菜单">☰</button>
+  <div class="backdrop" id="backdrop"></div>
+  <aside class="sidebar">
+    <div class="brand">CookWise <span>AI</span></div>
+    <button class="new-chat" id="newChat" type="button">＋ 新建对话</button>
+    <div class="side-label">快捷提问</div>
+    <button class="shortcut" type="button" data-question="推荐几份简单又营养的早餐">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 11h16v2a7 7 0 0 1-7 7h-2a7 7 0 0 1-7-7v-2Z"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/><path d="M9 4.5c.4-1 1.6-1 2 0M13 4.5c.4-1 1.6-1 2 0"/></svg>
+      营养早餐
+    </button>
+    <button class="shortcut" type="button" data-question="下班后想快速做好晚餐，有哪些简单的家常菜？">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 3h6"/></svg>
+      快手晚餐
+    </button>
+    <button class="shortcut" type="button" data-question="一个人吃饭，推荐几道食材少、做法简单的菜">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 19c1.2-3.2 3.5-5 6.5-5s5.3 1.8 6.5 5"/></svg>
+      一人食
+    </button>
+    <button class="shortcut" type="button" data-question="朋友来家里吃饭，帮我搭配四菜一汤，荤素都要有">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="2.6"/><circle cx="16" cy="9" r="2.2"/><path d="M4.5 18c.8-2.6 2.6-4 4.7-4s3.8 1.4 4.6 4M13 18c.5-1.8 1.7-3 3.3-3 1.5 0 2.7.9 3.4 2.5"/></svg>
+      朋友聚餐
+    </button>
+    <section class="library">
+      <h2>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H20v16H7.5A2.5 2.5 0 0 0 5 21.5V5.5Z"/><path d="M5 18.5A2.5 2.5 0 0 1 7.5 16H20"/></svg>
+        食谱知识库
+      </h2>
+      <div class="stats">
+        <div><b id="docCount">—</b>食谱数量</div>
+        <div><b id="chunkCount">—</b>知识块数</div>
+      </div>
+    </section>
+    <label class="details-toggle">
+      <input id="showDetails" type="checkbox" checked>
+      <span class="switch"></span>
+      显示检索详情
+    </label>
+  </aside>
+
+  <div class="main">
+    <div class="stage">
+      <section id="welcomeView">
+        <div class="welcome">
+          <div class="greeting" id="greeting">今天也要好好吃饭</div>
+          <h1>今天吃<span>什么？</span></h1>
+          <div class="subtitle">告诉我手边的食材，或是你想吃的味道。</div>
+        </div>
+        <div class="ideas">
+          <div class="ideas-head">
+            <h2>
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5 13.7 8l5.8.2-4.6 3.5 1.6 5.6L12 14.6 7.5 17.3 9.1 11.7 4.5 8.2 10.3 8 12 2.5Z"/></svg>
+              今日灵感
+            </h2>
+            <button class="refresh" id="refresh" type="button">换一换</button>
+          </div>
+          <div class="idea-grid" id="ideaGrid"></div>
+        </div>
+      </section>
+
+      <section id="chatView" class="hidden">
+        <div class="chat-title">CookWise <span>AI</span> · 烹饪助手</div>
+        <div id="chat"></div>
+      </section>
+    </div>
+
+    <div class="composer-wrap">
+      <form class="composer" id="form">
+        <textarea id="q" rows="1" placeholder="想吃什么？输入菜名或食材…" required></textarea>
+        <button id="send" type="submit" aria-label="发送" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5"/></svg>
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+
 <script>
 // 用 fetch 读 SSE 而不是 EventSource：EventSource 只支持 GET，没法在请求体里带对话历史
 const chat = document.getElementById("chat");
 const form = document.getElementById("form");
 const input = document.getElementById("q");
-const keyInput = document.getElementById("key");
 const send = document.getElementById("send");
+const welcomeView = document.getElementById("welcomeView");
+const chatView = document.getElementById("chatView");
+const ideaGrid = document.getElementById("ideaGrid");
 const history = [];
+let busy = false;
+let ideaIndex = 0;
 // 与 api.py 的 MAX_HISTORY_MESSAGES、MAX_MESSAGE_CHARS 一致，超出会被服务端拒绝（422）
 const MAX_HISTORY_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 2000;
+const INSPIRATIONS = [
+  ["家常味道", ["番茄炒蛋怎么做？", "番茄牛腩怎么炖？", "番茄和鸡蛋能做什么？"]],
+  ["清爽素食", ["推荐几道简单素菜", "青菜怎么炒更脆嫩？", "有哪些爽口的凉拌菜？"]],
+  ["无肉不欢", ["鸡翅怎么做更入味？", "红烧肉怎么做不腻？", "鸡胸肉怎么做才嫩？"]],
+  ["甜蜜时光", ["新手适合做什么甜品？", "不用烤箱能做什么甜点？", "提拉米苏怎么做？"]],
+];
+const ROUTE_LABELS = { list: "列表推荐", detail: "详细做法", general: "一般问答" };
+const ICONS = {
+  user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 19c1.2-3.2 3.5-5 6.5-5s5.3 1.8 6.5 5"/></svg>',
+  assistant: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 11h14v2a6 6 0 0 1-6 6h-2a6 6 0 0 1-6-6v-2Z"/><path d="M8 11c0-3 1.5-6 4-6s4 3 4 6"/><path d="M4 20h16"/></svg>',
+};
 
-function bubble(role, text) {
-  const div = document.createElement("div");
-  div.className = `msg ${role}`;
-  div.textContent = text;
-  chat.appendChild(div);
-  window.scrollTo(0, document.body.scrollHeight);
-  return div;
+function greetingText() {
+  const hour = (new Date().getUTCHours() + 8) % 24;
+  if (hour >= 5 && hour < 11) return "早上好，今天也要好好吃饭";
+  if (hour >= 11 && hour < 14) return "中午好，今天也要好好吃饭";
+  if (hour >= 14 && hour < 18) return "下午好，今天也要好好吃饭";
+  return "晚上好，今天也要好好吃饭";
+}
+
+function formatCount(value) {
+  return Number(value || 0).toLocaleString("en-US");
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[ch]));
+}
+
+function renderMarkdown(text) {
+  const lines = escapeHtml(text || "").split("\n");
+  const html = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i += 1;
+      continue;
+    }
+    const heading = line.match(/^(#{1,3})\s+(.*)$/);
+    if (heading) {
+      html.push(`<h${heading[1].length}>${inline(heading[2])}</h${heading[1].length}>`);
+      i += 1;
+      continue;
+    }
+    if (/^>\s?/.test(line)) {
+      const quote = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) {
+        quote.push(inline(lines[i].replace(/^>\s?/, "")));
+        i += 1;
+      }
+      html.push(`<blockquote>${quote.join("<br>")}</blockquote>`);
+      continue;
+    }
+    if (/^\s*[-*]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        items.push(`<li>${inline(lines[i].replace(/^\s*[-*]\s+/, ""))}</li>`);
+        i += 1;
+      }
+      html.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(`<li>${inline(lines[i].replace(/^\s*\d+\.\s+/, ""))}</li>`);
+        i += 1;
+      }
+      html.push(`<ol>${items.join("")}</ol>`);
+      continue;
+    }
+    const para = [];
+    while (
+      i < lines.length
+      && lines[i].trim()
+      && !/^(#{1,3})\s+/.test(lines[i])
+      && !/^>\s?/.test(lines[i])
+      && !/^\s*[-*]\s+/.test(lines[i])
+      && !/^\s*\d+\.\s+/.test(lines[i])
+    ) {
+      para.push(inline(lines[i]));
+      i += 1;
+    }
+    html.push(`<p>${para.join("<br>")}</p>`);
+  }
+  return html.join("");
+}
+
+function inline(text) {
+  return text
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+}
+
+function setWelcome(show) {
+  welcomeView.classList.toggle("hidden", !show);
+  chatView.classList.toggle("hidden", show);
+  input.placeholder = show ? "想吃什么？输入菜名或食材…" : "继续追问食材、用量或做法…";
+}
+
+function closeNav() {
+  document.body.classList.remove("nav-open");
+}
+
+function renderIdeas() {
+  ideaGrid.innerHTML = INSPIRATIONS.map(([label, questions]) => {
+    const question = questions[ideaIndex % questions.length];
+    return `<button class="idea" type="button" data-question="${escapeHtml(question)}"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(question)}</span></button>`;
+  }).join("");
+}
+
+function bubble(role) {
+  const wrap = document.createElement("div");
+  wrap.className = `msg ${role}`;
+  wrap.innerHTML = `<div class="avatar">${ICONS[role]}</div><div class="bubble"></div>`;
+  chat.appendChild(wrap);
+  wrap.scrollIntoView({ block: "end" });
+  return wrap.querySelector(".bubble");
 }
 
 function parseEvent(raw) {
@@ -57,42 +682,85 @@ function parseEvent(raw) {
   return { event, data: data ? JSON.parse(data) : {} };
 }
 
-form.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const question = input.value.trim();
-  if (!question) return;
+function detailsHtml(question, analysis, sources, stats) {
+  const ranking = analysis.ranking || [];
+  const rows = ranking.slice(0, 15).map((row) => `
+    <tr>
+      <td>${escapeHtml(row.dish || "")}</td>
+      <td>${escapeHtml(row.section || "")}</td>
+      <td>${escapeHtml(row.vector_rank ?? "")}</td>
+      <td>${escapeHtml(row.bm25_rank ?? "")}</td>
+      <td>${escapeHtml(row.score ?? "")}</td>
+      <td>${escapeHtml(row.rerank_score ?? "")}</td>
+      <td>${escapeHtml(row.outcome || "")}</td>
+    </tr>`).join("");
+  const sourceItems = (sources || []).map((src) =>
+    `<li><strong>${escapeHtml(src.dish_name)}</strong>｜${escapeHtml(src.category || "")}｜难度：${escapeHtml(src.difficulty || "")}</li>`
+  ).join("");
+  const stageRows = ((stats && stats.stages) || []).map((stage) => `
+    <tr>
+      <td>${escapeHtml(stage.stage)}</td>
+      <td>${escapeHtml(stage.seconds)}</td>
+      <td>${escapeHtml(stage.input_tokens)}</td>
+      <td>${escapeHtml(stage.output_tokens)}</td>
+    </tr>`).join("");
+  return `
+    <details class="details">
+      <summary>检索详情</summary>
+      <p><strong>1. 查询分析</strong></p>
+      <ul>
+        <li>原始问题：${escapeHtml(question)}</li>
+        <li>补全 / 纠错后：${escapeHtml(analysis.corrected_query || "")}</li>
+        <li>检索查询：${escapeHtml(analysis.rewritten_query || "")}</li>
+        <li>查询类型：${escapeHtml(ROUTE_LABELS[analysis.route] || analysis.route || "")}</li>
+        <li>过滤条件：${escapeHtml(JSON.stringify(analysis.filters || {}) === "{}" ? "无" : JSON.stringify(analysis.filters))}</li>
+        <li>重排：${analysis.reranked ? "已启用" : "未启用"}${analysis.degraded ? "；结构化分析失败，已降级" : ""}</li>
+      </ul>
+      ${rows ? `<p><strong>2. 召回与排名</strong></p><table><thead><tr><th>菜品</th><th>章节</th><th>向量名次</th><th>BM25名次</th><th>RRF分数</th><th>重排分数</th><th>结果</th></tr></thead><tbody>${rows}</tbody></table>` : ""}
+      ${sourceItems ? `<p><strong>3. 参考食谱</strong></p><ul>${sourceItems}</ul>` : ""}
+      ${stageRows ? `<p><strong>4. 耗时与 token</strong>（合计 ${escapeHtml(stats.total_seconds)} 秒，${escapeHtml(stats.total_tokens)} tokens）</p><table><thead><tr><th>阶段</th><th>耗时(秒)</th><th>输入tokens</th><th>输出tokens</th></tr></thead><tbody>${stageRows}</tbody></table>` : ""}
+    </details>`;
+}
+
+function syncSendState() {
+  send.disabled = busy || !input.value.trim();
+}
+
+async function askQuestion(question) {
+  const text = question.trim();
+  if (!text || busy) return;
+  closeNav();
+  setWelcome(false);
+  busy = true;
   input.value = "";
-  send.disabled = true;
-  bubble("user", question);
-  const box = bubble("assistant", "");
-  const answer = document.createElement("span");
-  const meta = document.createElement("div");
-  meta.className = "meta";
-  box.append(answer, meta);
+  syncSendState();
+  bubble("user").textContent = text;
+  const box = bubble("assistant");
+  box.innerHTML = '<span class="status">正在翻找食谱…</span>';
+  let analysis = null;
+  let sources = [];
+  let full = "";
 
   try {
     const resp = await fetch("/ask/stream", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(keyInput.value ? { "X-API-Key": keyInput.value } : {}),
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        question,
+        question: text.slice(0, 500),
         history: history
           .slice(-MAX_HISTORY_MESSAGES)
-          .map(m => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) })),
+          .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) })),
       }),
     });
-    // 401、422、429 返回的是 JSON 而不是 SSE，不处理的话页面会一直空白
+    // 422、429 返回的是 JSON 而不是 SSE，不处理的话页面会一直空白
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
-      answer.textContent = `请求失败（${resp.status}）：${JSON.stringify(err.detail ?? err)}`;
+      box.innerHTML = `<span class="error">请求失败（${resp.status}）：${escapeHtml(JSON.stringify(err.detail ?? err))}</span>`;
       return;
     }
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = "", full = "";
+    let buffer = "";
 
     while (true) {
       const { value, done } = await reader.read();
@@ -104,26 +772,80 @@ form.addEventListener("submit", async (e) => {
         const { event, data } = parseEvent(buffer.slice(0, idx));
         buffer = buffer.slice(idx + 2);
         if (event === "analysis") {
-          meta.textContent = `检索查询：${data.rewritten_query} ｜ 参考：${data.sources.map(s => s.dish_name).join("、") || "无"}`;
+          analysis = data;
+          sources = data.sources || [];
         } else if (event === "token") {
           full += data.text;
-          answer.textContent = full;
-          window.scrollTo(0, document.body.scrollHeight);
+          box.innerHTML = renderMarkdown(full);
+          box.scrollIntoView({ block: "end" });
         } else if (event === "done") {
-          meta.textContent += ` ｜ ${data.stats.total_seconds}s · ${data.stats.total_tokens} tokens`;
+          full = data.answer || full;
+          box.innerHTML = renderMarkdown(full) + (analysis ? detailsHtml(text, analysis, sources, data.stats) : "");
         } else if (event === "error") {
-          answer.textContent = `出错了：${data.message}（请求 ID：${data.request_id}）`;
+          box.innerHTML = `<span class="error">出错了：${escapeHtml(data.message)}（请求 ID：${escapeHtml(data.request_id)}）</span>`;
         }
       }
     }
-    history.push({ role: "user", content: question }, { role: "assistant", content: full });
+    if (full) history.push({ role: "user", content: text }, { role: "assistant", content: full });
   } catch (err) {
-    answer.textContent = `请求失败：${err}`;
+    box.innerHTML = `<span class="error">请求失败：${escapeHtml(err)}</span>`;
   } finally {
-    send.disabled = false;
+    busy = false;
+    syncSendState();
     input.focus();
   }
+}
+
+document.getElementById("greeting").textContent = greetingText();
+renderIdeas();
+fetch("/stats").then((resp) => resp.ok ? resp.json() : null).then((data) => {
+  if (!data) return;
+  document.getElementById("docCount").textContent = formatCount(data.total_documents);
+  document.getElementById("chunkCount").textContent = formatCount(data.total_chunks);
+}).catch(() => {});
+
+document.getElementById("showDetails").addEventListener("change", (e) => {
+  document.body.classList.toggle("hide-details", !e.target.checked);
 });
+document.getElementById("refresh").addEventListener("click", () => {
+  ideaIndex += 1;
+  renderIdeas();
+});
+document.getElementById("newChat").addEventListener("click", () => {
+  history.length = 0;
+  chat.innerHTML = "";
+  setWelcome(true);
+  closeNav();
+  input.focus();
+});
+document.getElementById("menu").addEventListener("click", () => {
+  document.body.classList.toggle("nav-open");
+});
+document.getElementById("backdrop").addEventListener("click", closeNav);
+document.querySelector(".sidebar").addEventListener("click", (e) => {
+  const target = e.target.closest("[data-question]");
+  if (target) askQuestion(target.dataset.question);
+});
+ideaGrid.addEventListener("click", (e) => {
+  const target = e.target.closest("[data-question]");
+  if (target) askQuestion(target.dataset.question);
+});
+input.addEventListener("input", () => {
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 140)}px`;
+  syncSendState();
+});
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    form.requestSubmit();
+  }
+});
+form.addEventListener("submit", (e) => {
+  e.preventDefault();
+  askQuestion(input.value);
+});
+syncSendState();
 </script>
 </body>
 </html>

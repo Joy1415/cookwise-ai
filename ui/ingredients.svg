@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Tomato -->
+  <ellipse fill="#f7c7bc" cx="49" cy="84" rx="34" ry="6"/>
+  <path fill="#e63d32" d="M51 27C15 5-6 67 35 83q10 4 18 1c34 6 46-48 21-56q-12-5-23-1"/>
+  <path fill="#ff6551" d="M51 27C14 5-2 65 34 77c37 12 61-62 17-50"/>
+  <path fill="#80a738" d="M48 29Q38 17 22 23l19 9q-9 2-15 11 14-1 22-7 5 6 16 8l-7-10 18-3q-13-8-21-4l-3-15-6-1z"/>
+  <path stroke="#ffb092" stroke-width="5" fill="none" d="M22 47q-2 4-1 9m3 7 1 1"/>
+  <path fill="#72a052" d="M69 77q10-23 28-18-7 22-28 18"/>
+  <path stroke="#c6e17c" stroke-width="2" d="m67 79 20-14"/>
+  <!-- Baby bok choy -->
+  <g transform="translate(100)">
+    <ellipse fill="#cadfb6" cx="48" cy="86" rx="32" ry="5"/>
+    <path fill="#478954" d="M34 68C30 51 4 57 12 37 4 21 26 13 32 23 44-2 66 11 65 23 96 12 96 42 84 45L53 67"/>
+    <path fill="#7bb44a" d="M42 69C27 46 19 46 23 33 29 19 38 31 39 20 41 3 70 5 66 25 80 31 69 44 61 45z"/>
+    <path fill="#acd85b" d="M35 69C21 61 1 54 11 40 3 30 20 20 29 35 45 30 46 51 45 67m9-7q6-28 23-26C92 25 99 42 90 51 94 66 73 56 64 71z"/>
+    <path stroke="#e4f3a2" stroke-width="3" fill="none" d="m34 68-14-26m39 22 23-19M42 60l12-35m-5 17-6-10m5 16 13-11"/>
+    <path fill="#eef6c2" d="M25 51q10 11 20 5l6-23-1 21q4 16 23-3-8 40-39 35Q18 83 25 51"/>
+    <path fill="#cfeb8b" d="M30 83q20 1 35-21l13-13q-8 49-48 34"/>
+    <path stroke="#fff" stroke-width="4" fill="none" d="m38 63-2 11"/>
+  </g>
+  <!-- Roasted chicken -->
+  <g transform="translate(200)">
+    <ellipse fill="#f8d9a8" cx="46" cy="84" rx="36" ry="6"/>
+    <path fill="#fffdf4" stroke="#e9bb80" stroke-width="2" d="m53 44 18-21C65 4 86 3 86 17c16-1 11 21-5 14L62 52z"/>
+    <path fill="#bd5225" d="M69 39q10 11-9 27c-9 11-12 26-36 14-25-14-15-42 9-45q27-12 36 4"/>
+    <path fill="#ee862e" d="M69 39q6 12-22 30C19 87-2 49 30 35q31-15 39 4"/>
+    <path fill="none" stroke="#ffbf54" stroke-width="6" d="M21 54q0-8 16-13"/>
+    <path fill="none" stroke="#a74521" stroke-width="4" d="m42 35 11 10M29 39l15 14m-2 7-7-6"/>
+    <path stroke="#fff1b3" stroke-width="3" d="m47 66 4-2m8-14 2-1m-31 9 1 3m28-24 3 1"/>
+    <path fill="#839f40" d="M59 80q2-18 15-18-2 12-15 18m1 1q15-14 29-6-9 11-29 6"/>
+  </g>
+  <!-- Strawberry shortcake -->
+  <g transform="translate(300)">
+    <ellipse fill="#e5c9dc" cx="50" cy="84" rx="40" ry="6"/>
+    <path fill="#f1a957" d="m12 43 48-15 27 11v34L53 85 12 75z"/>
+    <path fill="#ffd68a" d="M12 43 53 55v30L12 75z"/>
+    <path fill="#fffbf4" d="m12 56 41 11 34-12v9L53 76 12 65z"/>
+    <path fill="#f56975" d="m17 66 1-4q4-8 8 0l1 7m8 2 1-4q5-8 8 1l1 6m14-1 1-4q5-11 9-3v4m6-2 1-6q5-10 8-2v5"/>
+    <path fill="#fffdf5" d="m12 42 43-18q21 0 32 14v9q-4 9-10 4c-2 9-11 9-13 6Q51 68 41 58q-9 3-11-4-8 3-9-3-10 2-9-9"/>
+    <path fill="#ffd1cf" d="m12 42 43-18q21 0 32 14L52 51z"/>
+    <path fill="#fff" d="M27 40q0-10 11-12 2-10 13-10-2 5 9 7 15 4 6 14-19 10-39 1"/>
+    <path fill="#f04b5c" d="M42 31c0-13 12-20 17-20 9 0 15 17 12 22q-14 11-29-2"/>
+    <path fill="#6a9a4c" d="M55 14Q45 12 46 7l11 3q4-8 9-7l-4 8 11-1q-5 8-18 4"/>
+    <path stroke="#ffd38a" stroke-width="2.4" d="m51 23 1 1m5 6 1 1m5-10 1 1"/>
+  </g>
+</svg>
