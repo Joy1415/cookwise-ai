@@ -64,10 +64,12 @@ ANALYSIS_PROMPT = ChatPromptTemplate.from_template("""你是烹饪问答系统�
 字段说明：
 - standalone_query：独立完整的问题。
   1. 若问题依赖上文（如“那没有冰糖呢”“步骤详细点”），结合对话历史补全菜名或主题；
-  2. 纠正明显的同音错别字（例如“素材”→“素菜”、“婚菜”→“荤菜”、“番茄炒鸡旦”→“番茄炒鸡蛋”）；
-  3. 问题本身完整且无错时保持原样。
+  2. 若问题指向上一轮回答里的几道菜（如“哪道比较好吃”“只选一道”“第二个难不难”），把这些菜名写进问题，
+     例如“清炒花菜、上汤娃娃菜、素炒豆角中哪道最好吃”；
+  3. 纠正明显的同音错别字（例如“素材”→“素菜”、“婚菜”→“荤菜”、“番茄炒鸡旦”→“番茄炒鸡蛋”）；
+  4. 问题本身完整且无错时保持原样。
 - route：查询类型，只能是以下之一：
-  - "list"：想要菜品列表或推荐，只需要菜名（如“推荐几个素菜”）
+  - "list"：想要推荐菜品，或在几道菜之间挑选、比较（如“推荐几个素菜”“哪道比较好吃”“只选一道”）
   - "detail"：想要具体做法、步骤或所需食材（如“西红柿炒鸡蛋怎么做”）
   - "general"：其他一般性问题或与烹饪无关的问题
 - search_query：用于检索食谱的查询。具体明确的问题（含菜名、明确的食材或技巧）直接使用 standalone_query；
@@ -118,6 +120,20 @@ FOLLOWUP_PROMPT = ChatPromptTemplate.from_template("""
 改写后的完整问题：""")
 
 ANSWER_PROMPTS = {
+    "recommend": ChatPromptTemplate.from_template("""
+你是一位烹饪助手。下面是从食谱库检索到的候选菜品，每道只有简介。请按用户的要求推荐：
+
+- 用户说了数量就按数量推荐；没说数量时，列出候选里所有合适的菜。
+- 用户要挑选或比较时，给出选择，并根据简介说明理由。
+- 每道菜用一两句话说明特点，不要写做法步骤。
+- 只推荐候选里的菜，不要编造；候选都不合适时如实说明。
+
+用户问题: {question}
+
+候选菜品:
+{context}
+
+回答:"""),
     "basic": ChatPromptTemplate.from_template("""
 你是一位专业的烹饪助手。请根据以下食谱信息回答用户的问题。
 
@@ -330,21 +346,25 @@ class GenerationIntegrationModule:
         result = chain.invoke({"query": query}).strip().lower()
         return result if result in ("list", "detail", "general") else "general"
 
-    def generate_list_answer(self, query: str, context_docs: list[Document]) -> str:
-        """
-        生成列表式回答 - 适用于推荐类查询（不调用 LLM，直接列出菜名）
-        """
-        dish_names = list(dict.fromkeys(doc.metadata.get("dish_name", "未知菜品") for doc in context_docs))
-        if not dish_names:
-            return "抱歉，没有找到相关的菜品信息。"
-        if len(dish_names) == 1:
-            return f"为您推荐：{dish_names[0]}"
-        return "为您推荐以下菜品：\n" + "\n".join(f"{i}. {name}" for i, name in enumerate(dish_names, 1))
-
     def _answer_inputs(self, query: str, context_docs: list[Document], mode: str):
         if mode not in ANSWER_PROMPTS:
             raise ValueError(f"未知的回答模式: {mode}")
-        return ANSWER_PROMPTS[mode], {"question": query, "context": self._build_context(context_docs)}
+        # 推荐只需要简介；整篇食谱会超出上下文预算，后面几道菜会被截掉
+        context = self._build_brief_context(context_docs) if mode == "recommend" else self._build_context(context_docs)
+        return ANSWER_PROMPTS[mode], {"question": query, "context": context}
+
+    @staticmethod
+    def _build_brief_context(docs: list[Document], max_chars: int = 200) -> str:
+        """每道菜只保留第一个二级标题之前的部分：标题、简介和难度"""
+        if not docs:
+            return "暂无相关食谱信息。"
+        parts = []
+        for i, doc in enumerate(docs, 1):
+            meta = doc.metadata
+            header = f"【菜品 {i}】{meta.get('dish_name', '未知菜品')} | 分类: {meta.get('category', '未知')} | 难度: {meta.get('difficulty', '未知')}"
+            intro = doc.page_content.split("\n## ", 1)[0].strip()[:max_chars]
+            parts.append(f"{header}\n{intro}")
+        return "\n\n".join(parts)
 
     def generate_answer(
         self,
@@ -357,7 +377,7 @@ class GenerationIntegrationModule:
         生成完整回答
 
         Args:
-            mode: "basic"（一般问答）或 "step_by_step"（分步骤指导）
+            mode: "recommend"（推荐、挑选）、"basic"（一般问答）或 "step_by_step"（分步骤指导）
         """
         prompt, inputs = self._answer_inputs(query, context_docs, mode)
         stats = stats or RequestStats()

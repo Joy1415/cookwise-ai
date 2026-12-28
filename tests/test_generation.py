@@ -43,13 +43,25 @@ class TestBuildContext(unittest.TestCase):
         self.assertEqual(make_module()._build_context([]), "暂无相关食谱信息。")
 
 
-class TestListAnswer(unittest.TestCase):
-    def test_lists_every_distinct_dish(self):
-        docs = [recipe(name, 10) for name in ["A", "B", "A", "C", "D", "E"]]
-        answer = make_module().generate_list_answer("推荐", docs)
+def full_recipe(name: str) -> Document:
+    content = f"# {name}的做法\n\n{name}是一道家常素菜。\n\n预估烹饪难度：★★\n\n## 操作\n\n" + "步骤" * 1000
+    return Document(page_content=content, metadata={"dish_name": name, "category": "素菜", "difficulty": "简单"})
+
+
+class TestRecommendContext(unittest.TestCase):
+    def test_every_candidate_kept_with_intro_only(self):
+        # 5 篇整食谱远超 max_context_length，简介模式下每道菜都要在
+        docs = [full_recipe(name) for name in ["A", "B", "C", "D", "E"]]
+        _, inputs = make_module(max_context_length=500)._answer_inputs("推荐几个素菜", docs, "recommend")
+        context = inputs["context"]
         for i, name in enumerate(["A", "B", "C", "D", "E"], 1):
-            self.assertIn(f"{i}. {name}", answer)
-        self.assertNotIn("还有其他", answer)
+            self.assertIn(f"【菜品 {i}】{name}", context)
+            self.assertIn(f"{name}是一道家常素菜", context)
+        self.assertNotIn("步骤", context)
+
+    def test_other_modes_use_full_recipe(self):
+        _, inputs = make_module()._answer_inputs("A怎么做", [full_recipe("A")], "step_by_step")
+        self.assertIn("步骤", inputs["context"])
 
 
 class TestAnalyzeQuery(unittest.TestCase):

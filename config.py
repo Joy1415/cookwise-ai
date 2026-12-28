@@ -47,7 +47,7 @@ class RAGConfig(BaseSettings):
 
     # 检索配置
     top_k: int = 3
-    # 列表/推荐类查询返回的菜品数（按食谱去重）
+    # 推荐类查询交给 LLM 挑选的候选菜品数（按食谱去重）
     list_top_k: int = 5
     # 每一路（向量 / BM25）召回的候选块数
     candidate_k: int = 20

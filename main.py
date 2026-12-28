@@ -156,7 +156,7 @@ class RecipeRAGSystem:
             history: 之前的对话 [{"role": "user"|"assistant", "content": "..."}]，用于补全追问
 
         Returns:
-            stream=False 时为回答字符串，stream=True 时为文本生成器（列表/无结果时仍是字符串）；
+            stream=False 时为回答字符串，stream=True 时为文本生成器（无结果时仍是字符串）；
             return_sources=True 时返回 (回答, 参考食谱, 查询分析)。
             查询分析里的 stats 是 RequestStats 对象，流式输出消费完后才包含生成阶段的数据。
         """
@@ -221,16 +221,13 @@ class RecipeRAGSystem:
         logger.info("找到文档: %s", ", ".join(doc.metadata.get("dish_name", "未知菜品") for doc in relevant_docs))
 
         # 5. 根据路由类型选择回答方式
-        if is_list:
-            # 列表查询直接列出菜名，不调用 LLM
-            answer: str | Iterator[str] = self.generation_module.generate_list_answer(effective_query, relevant_docs)
+        mode = {"list": "recommend", "detail": "step_by_step"}.get(route_type, "basic")
+        logger.info("生成回答（%s）", mode)
+        answer: str | Iterator[str]
+        if stream:
+            answer = self.generation_module.stream_answer(effective_query, relevant_docs, mode, stats)
         else:
-            mode = "step_by_step" if route_type == "detail" else "basic"
-            logger.info("生成回答")
-            if stream:
-                answer = self.generation_module.stream_answer(effective_query, relevant_docs, mode, stats)
-            else:
-                answer = self.generation_module.generate_answer(effective_query, relevant_docs, mode, stats)
+            answer = self.generation_module.generate_answer(effective_query, relevant_docs, mode, stats)
 
         if return_sources:
             sources = [
