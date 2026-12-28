@@ -84,6 +84,8 @@ uv 会按 `.python-version` 准备 Python 3.12，在 `.venv` 里安装 `uv.lock`
 Copy-Item .env.example .env   # 然后填入 DEEPSEEK_API_KEY
 ```
 
+要把接口部署出去时，再在 `.env` 里设置 `COOKWISE_API_KEY`（见下文「API」一节）。
+
 DeepSeek 兼容 OpenAI 协议，代码里直接用 `ChatOpenAI`，只把 `base_url` 换成 `https://api.deepseek.com`。
 
 ### 3. 准备数据
@@ -134,6 +136,18 @@ docker compose ps              # 两个服务都显示 (healthy) 即可使用
 | `POST /ask/stream` | SSE 流式：先推送 `analysis`（检索结果），再逐段推送 `token`，最后 `done` |
 
 请求体：`{"question": "没有冰糖怎么办", "history": [{"role": "user", "content": "红烧肉怎么做"}, ...]}`
+
+接口防护（`/ask` 和 `/ask/stream`，`/health` 不受影响）：
+
+| 防护 | 配置 | 超出时 |
+|---|---|---|
+| 输入长度：问题最多 500 字，历史最多 20 条、每条最多 2000 字 | 写在 `api.py` | 422 |
+| API Key：请求头 `X-API-Key` 必须和配置一致 | `COOKWISE_API_KEY`，不设置则不鉴权（只适合本机开发） | 401 |
+| 按 IP 限流 | `COOKWISE_RATE_LIMIT`，默认 `10/minute` | 429 |
+
+出错时只返回「服务内部错误」和请求 ID，异常详情写在日志里，用请求 ID 查找。
+
+局限：限流计数存在进程内存里，部署多个实例时各算各的，需要换成 Redis 或在网关层限流；部署在 Nginx 等反向代理后面时，所有请求看起来都来自代理的地址，需要让 uvicorn 带 `--proxy-headers` 启动并配置信任的代理地址。
 
 ## 检索评测
 
