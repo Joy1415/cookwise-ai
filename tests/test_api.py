@@ -7,7 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient
 
-from api import create_app
+from api import MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS, create_app
+from config import RAGConfig
 from rag_modules.generation_integration import RequestStats
 
 
@@ -34,6 +35,17 @@ class FakeRAG:
         return answer, sources, analysis
 
 
+class FailingRAG:
+    def ask_question(self, *args, **kwargs):
+        raise RuntimeError("C:\\secret\\path 连接失败")
+
+
+def make_client(rag=None, **config_fields) -> TestClient:
+    # _env_file=None：不读本机 .env，否则本机设了 COOKWISE_API_KEY 时测试会全部变成 401
+    config = RAGConfig(_env_file=None, **config_fields)
+    return TestClient(create_app(rag or FakeRAG(), config))
+
+
 def parse_sse(body: str):
     events = []
     for block in body.strip().split("\n\n"):
@@ -45,7 +57,7 @@ def parse_sse(body: str):
 class TestAPI(unittest.TestCase):
     def setUp(self):
         self.rag = FakeRAG()
-        self.client = TestClient(create_app(self.rag))
+        self.client = make_client(self.rag)
 
     def test_health(self):
         self.assertEqual(self.client.get("/health").json(), {"status": "ok", "ready": True})
@@ -83,7 +95,7 @@ def find_ask_event(output: list[str]) -> dict:
 
 class TestRequestId(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(create_app(FakeRAG()))
+        self.client = make_client()
 
     def test_generates_request_id(self):
         resp = self.client.get("/health")
@@ -111,6 +123,75 @@ class TestRequestId(unittest.TestCase):
             resp = self.client.post("/ask/stream", json={"question": "红烧肉怎么做"})
         event = find_ask_event(cm.output)
         self.assertEqual(event["request_id"], resp.headers["X-Request-ID"])
+
+
+class TestInputLimits(unittest.TestCase):
+    def setUp(self):
+        self.client = make_client()
+
+    def test_too_many_history_messages_rejected(self):
+        history = [{"role": "user", "content": "你好"}] * (MAX_HISTORY_MESSAGES + 1)
+        resp = self.client.post("/ask", json={"question": "红烧肉怎么做", "history": history})
+        self.assertEqual(resp.status_code, 422)
+
+    def test_too_long_history_message_rejected(self):
+        history = [{"role": "assistant", "content": "字" * (MAX_MESSAGE_CHARS + 1)}]
+        resp = self.client.post("/ask", json={"question": "红烧肉怎么做", "history": history})
+        self.assertEqual(resp.status_code, 422)
+
+
+class TestApiKey(unittest.TestCase):
+    def setUp(self):
+        self.client = make_client(api_key="test-key")
+
+    def test_missing_key_rejected(self):
+        self.assertEqual(self.client.post("/ask", json={"question": "红烧肉怎么做"}).status_code, 401)
+
+    def test_wrong_key_rejected(self):
+        resp = self.client.post("/ask", json={"question": "红烧肉怎么做"}, headers={"X-API-Key": "wrong"})
+        self.assertEqual(resp.status_code, 401)
+
+    def test_correct_key_accepted(self):
+        resp = self.client.post("/ask", json={"question": "红烧肉怎么做"}, headers={"X-API-Key": "test-key"})
+        self.assertEqual(resp.status_code, 200)
+
+    def test_stream_requires_key(self):
+        self.assertEqual(self.client.post("/ask/stream", json={"question": "红烧肉怎么做"}).status_code, 401)
+
+    def test_health_does_not_require_key(self):
+        self.assertEqual(self.client.get("/health").status_code, 200)
+
+    def test_no_key_configured_allows_requests(self):
+        resp = make_client().post("/ask", json={"question": "红烧肉怎么做"})
+        self.assertEqual(resp.status_code, 200)
+
+
+class TestRateLimit(unittest.TestCase):
+    def test_third_request_in_a_minute_is_limited(self):
+        client = make_client(rate_limit="2/minute")
+        responses = [client.post("/ask", json={"question": "红烧肉怎么做"}) for _ in range(3)]
+        self.assertEqual([r.status_code for r in responses], [200, 200, 429])
+        self.assertEqual(responses[-1].json()["detail"], "请求过于频繁，请稍后再试")
+
+
+class TestErrorsDoNotLeak(unittest.TestCase):
+    def setUp(self):
+        self.client = make_client(FailingRAG())
+
+    def test_ask_error_hides_details(self):
+        with self.assertLogs("api", level="ERROR"):
+            resp = self.client.post("/ask", json={"question": "红烧肉怎么做"})
+        self.assertEqual(resp.status_code, 500)
+        self.assertNotIn("secret", resp.text)
+        self.assertEqual(resp.json()["detail"]["request_id"], resp.headers["X-Request-ID"])
+
+    def test_stream_error_hides_details(self):
+        with self.assertLogs("api", level="ERROR"):
+            resp = self.client.post("/ask/stream", json={"question": "红烧肉怎么做"})
+        self.assertNotIn("secret", resp.text)
+        event, data = parse_sse(resp.text)[-1]
+        self.assertEqual(event, "error")
+        self.assertEqual(data["request_id"], resp.headers["X-Request-ID"])
 
 
 if __name__ == "__main__":

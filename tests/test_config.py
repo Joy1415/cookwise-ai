@@ -38,9 +38,12 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.deepseek_api_key.get_secret_value(), "sk-test")
 
     def test_to_dict_excludes_api_key(self):
-        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sk-test"}):
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sk-test", "COOKWISE_API_KEY": "service-key"}):
             config = RAGConfig()
-        self.assertNotIn("deepseek_api_key", config.to_dict())
+        exported = config.to_dict()
+        self.assertNotIn("deepseek_api_key", exported)
+        self.assertNotIn("api_key", exported)
+        self.assertNotIn("service-key", str(exported))
 
 
 if __name__ == "__main__":

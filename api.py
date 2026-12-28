@@ -14,17 +14,21 @@ CookWise AI - FastAPI 后端
 import json
 import logging
 import re
+import secrets
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
+from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 
-from config import DEFAULT_CONFIG
+from config import DEFAULT_CONFIG, RAGConfig
 from rag_modules.observability import log_event, request_id_var, setup_logging
 
 logger = logging.getLogger(__name__)
@@ -32,16 +36,19 @@ logger = logging.getLogger(__name__)
 WEB_INDEX = Path(__file__).resolve().parent / "web" / "index.html"
 # 客户端传来的请求 ID 会原样写进日志，只接受短的安全字符，其余情况重新生成
 REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
+# 生成时只用最近 6 条、每条前 300 字（见 _format_history），这里只拦恶意的超长请求
+MAX_HISTORY_MESSAGES = 20
+MAX_MESSAGE_CHARS = 2000
 
 
 class Message(BaseModel):
     role: Literal["user", "assistant"]
-    content: str
+    content: str = Field(max_length=MAX_MESSAGE_CHARS)
 
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
-    history: list[Message] = Field(default_factory=list)
+    history: list[Message] = Field(default_factory=list, max_length=MAX_HISTORY_MESSAGES)
 
 
 def _sse(event: str, data: dict) -> str:
@@ -66,11 +73,20 @@ def _public_analysis(analysis: dict, sources: list[dict]) -> dict:
     }
 
 
-def create_app(rag=None) -> FastAPI:
+def _rate_limited(request: Request, exc: Exception) -> Response:
+    """429 和其他错误一样用 {"detail": ...} 格式，前端统一显示 detail"""
+    return JSONResponse(status_code=429, content={"detail": "请求过于频繁，请稍后再试"})
+
+
+def create_app(rag=None, config: RAGConfig | None = None) -> FastAPI:
     """
     Args:
         rag: 已初始化的 RecipeRAGSystem；为 None 时在启动阶段创建（测试时可注入假对象）
+        config: 鉴权和限流用的配置，默认 DEFAULT_CONFIG（测试时可传入不同配置）
     """
+    config = config or DEFAULT_CONFIG
+    if config.api_key is None:
+        logger.warning("未设置 COOKWISE_API_KEY，接口不做鉴权，只适合本机开发")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -85,6 +101,19 @@ def create_app(rag=None) -> FastAPI:
 
     app = FastAPI(title="CookWise AI", version="1.1.0", lifespan=lifespan)
     app.state.rag = rag
+
+    # 每个应用一个计数器，放在模块顶层的话，所有测试会共用同一份计数
+    limiter = Limiter(key_func=get_remote_address)
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, _rate_limited)
+
+    def verify_api_key(x_api_key: Annotated[str | None, Header()] = None) -> None:
+        if config.api_key is None:
+            return
+        # compare_digest 的耗时和内容无关，防止逐字符猜 Key；先转字节，否则非 ASCII 的请求头会抛 TypeError
+        expected = config.api_key.get_secret_value().encode()
+        if x_api_key is None or not secrets.compare_digest(x_api_key.encode(), expected):
+            raise HTTPException(status_code=401, detail="无效的 API Key")
 
     @app.middleware("http")
     async def add_request_id(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
@@ -120,15 +149,21 @@ def create_app(rag=None) -> FastAPI:
 
     # 用普通 def 而不是 async def：ask_question 是同步阻塞调用（LLM 请求、模型推理），
     # FastAPI 会把 def 接口放进线程池执行，不会卡住事件循环
-    @app.post("/ask")
-    def ask(req: AskRequest):
+    # @limiter.limit 要写在 @app.post 下面：先给函数套上限流，再注册路由；
+    # slowapi 靠名为 request 的 Request 参数拿客户端 IP
+    @app.post("/ask", dependencies=[Depends(verify_api_key)])
+    @limiter.limit(config.rate_limit)
+    def ask(request: Request, req: AskRequest):
         try:
             answer, sources, analysis = app.state.rag.ask_question(
                 req.question, stream=False, return_sources=True, history=_history(req)
             )
         except Exception as exc:
             logger.exception("问答失败")
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            # 异常原文可能含文件路径、内部地址、供应商报错，只返回请求 ID，详情查日志
+            raise HTTPException(
+                status_code=500, detail={"message": "服务内部错误", "request_id": request_id_var.get()}
+            ) from exc
         _log_ask(req, analysis, sources)
         return {
             "answer": answer,
@@ -136,8 +171,9 @@ def create_app(rag=None) -> FastAPI:
             "stats": analysis["stats"].to_dict(),
         }
 
-    @app.post("/ask/stream")
-    def ask_stream(req: AskRequest):
+    @app.post("/ask/stream", dependencies=[Depends(verify_api_key)])
+    @limiter.limit(config.rate_limit)
+    def ask_stream(request: Request, req: AskRequest):
         def events() -> Iterator[str]:
             try:
                 result, sources, analysis = app.state.rag.ask_question(
@@ -153,9 +189,9 @@ def create_app(rag=None) -> FastAPI:
 
                 _log_ask(req, analysis, sources)
                 yield _sse("done", {"answer": "".join(parts), "stats": analysis["stats"].to_dict()})
-            except Exception as exc:
+            except Exception:
                 logger.exception("流式问答失败")
-                yield _sse("error", {"message": str(exc)})
+                yield _sse("error", {"message": "服务内部错误", "request_id": request_id_var.get()})
 
         # 同步生成器会被 Starlette 放到线程池里迭代；关闭代理缓冲，保证逐条推送
         return StreamingResponse(
