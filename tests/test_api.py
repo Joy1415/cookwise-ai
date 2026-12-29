@@ -45,7 +45,7 @@ class FailingRAG:
 
 def make_client(rag=None, **config_fields) -> TestClient:
     # _env_file=None：不读本机 .env，限流等配置只看测试自己传入的值
-    config = RAGConfig(_env_file=None, **config_fields)
+    config = RAGConfig(_env_file=None, redis_url=None, **config_fields)
     return TestClient(create_app(rag or FakeRAG(), config))
 
 
@@ -176,6 +176,12 @@ class TestInputLimits(unittest.TestCase):
 
 
 class TestRateLimit(unittest.TestCase):
+    def test_endpoints_share_one_quota(self):
+        client = make_client(rate_limit="2/minute")
+        for path, status in [("/ask", 200), ("/ask/stream", 200), ("/ask", 429)]:
+            assert client.post(path, json={"question": "红烧肉"}).status_code == status
+        assert client.get("/health").status_code == 200
+
     def test_third_request_in_a_minute_is_limited(self):
         client = make_client(rate_limit="2/minute")
         responses = [client.post("/ask", json={"question": "红烧肉怎么做"}) for _ in range(3)]

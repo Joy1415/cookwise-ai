@@ -30,6 +30,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 from config import DEFAULT_CONFIG, RAGConfig
+from rag_modules.cache import redis_options
 from rag_modules.citations import validate_answer
 from rag_modules.observability import log_event, request_id_var, setup_logging
 
@@ -115,7 +116,14 @@ def create_app(rag=None, config: RAGConfig | None = None) -> FastAPI:
     app.state.rag = rag
 
     # 每个应用一个计数器，放在模块顶层的话，所有测试会共用同一份计数
-    limiter = Limiter(key_func=get_remote_address)
+    url = config.redis_url.get_secret_value() if config.redis_url else None
+    limiter = Limiter(
+        key_func=get_remote_address,
+        key_prefix=config.redis_prefix,
+        storage_uri=url or "memory://",
+        storage_options=redis_options(config) if url else {},
+        in_memory_fallback_enabled=bool(url),
+    )
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limited)
 
@@ -165,10 +173,10 @@ def create_app(rag=None, config: RAGConfig | None = None) -> FastAPI:
 
     # 用普通 def 而不是 async def：ask_question 是同步阻塞调用（LLM 请求、模型推理），
     # FastAPI 会把 def 接口放进线程池执行，不会卡住事件循环
-    # @limiter.limit 要写在 @app.post 下面：先给函数套上限流，再注册路由；
+    # 两个问答接口共用同一个 scope，命中缓存也要先消耗额度。
     # slowapi 靠名为 request 的 Request 参数拿客户端 IP
     @app.post("/ask")
-    @limiter.limit(config.rate_limit)
+    @limiter.shared_limit(config.rate_limit, scope="ask")
     def ask(request: Request, req: AskRequest):
         try:
             answer, sources, analysis = app.state.rag.ask_question(
@@ -188,7 +196,7 @@ def create_app(rag=None, config: RAGConfig | None = None) -> FastAPI:
         }
 
     @app.post("/ask/stream")
-    @limiter.limit(config.rate_limit)
+    @limiter.shared_limit(config.rate_limit, scope="ask")
     def ask_stream(request: Request, req: AskRequest):
         def events() -> Iterator[str]:
             try:

@@ -7,6 +7,8 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+from langchain_core.documents import Document
+
 # 添加模块路径
 sys.path.append(str(Path(__file__).parent))
 
@@ -18,6 +20,7 @@ from rag_modules import (
     RequestStats,
     RetrievalOptimizationModule,
 )
+from rag_modules.cache import Answer, CacheRequest, Intent, Retrieval, SharedCache
 from rag_modules.citations import validate_answer
 from rag_modules.generation_integration import prepare_context
 from rag_modules.observability import setup_logging
@@ -30,6 +33,8 @@ REFUSE_ANSWER = "知识库里没有找到和这个问题足够相关的食谱，
 
 class RecipeRAGSystem:
     """食谱RAG系统主类"""
+
+    cache: SharedCache | None = None
 
     def __init__(self, config: RAGConfig | None = None):
         """
@@ -133,6 +138,10 @@ class RecipeRAGSystem:
             rerank_candidates=self.config.rerank_candidates,
         )
 
+        self.cache = None
+        if self.config.redis_url and self.generation_module is not None:
+            self.cache = SharedCache(self.config, fingerprint, self.retrieval_module.reranker is not None)
+
         # 4. 显示统计信息
         stats = self.data_module.get_statistics()
         logger.info(
@@ -166,23 +175,51 @@ class RecipeRAGSystem:
             return_sources=True 时返回 (回答, 参考食谱, 查询分析)。
             查询分析里的 stats 是 RequestStats 对象，流式输出消费完后才包含生成阶段的数据。
         """
-        if self.data_module is None or self.retrieval_module is None or self.generation_module is None:
-            raise ValueError("请先构建知识库")
-
         question = question.strip()
         if not question:
             raise ValueError("问题不能为空")
         logger.info("收到问题，长度 %d 字", len(question))
         stats = RequestStats()
+        cache = CacheRequest(self.cache, stats)
+        streaming = False
+        try:
+            # 有历史时不共享分析和完整回答，避免同一句追问串到别的对话。
+            saved = None if history else cache.read("answer", question, Answer)
+            if saved:
+                answer, sources = saved["text"], saved["sources"]
+                analysis = {**saved["analysis"], "stats": stats}
+                if stream:
+                    answer = iter([answer])
+                else:
+                    analysis["context"] = saved["context"]
+            else:
+                answer, sources, analysis = self._compute(question, stream, history, cache)
+                streaming = not isinstance(answer, str)
+            if self.cache:
+                logger.info("缓存状态 %s", stats.cache)
+            return (answer, sources, analysis) if return_sources else answer
+        finally:
+            # 流式生成器消费完毕后自行释放，不能在返回迭代器时提前释放。
+            if not streaming:
+                cache.release()
+
+    def _compute(self, question: str, stream: bool, history: list[dict[str, str]] | None, cache: CacheRequest):
+        if self.data_module is None or self.retrieval_module is None or self.generation_module is None:
+            raise ValueError("请先构建知识库")
+        stats = cache.stats
 
         # 1. 联合查询分析：追问补全 + 错别字纠错 + 路由 + 检索查询改写 + 过滤条件（单次 LLM 调用）
-        intent = self.generation_module.analyze_query(
-            question,
-            DataPreparationModule.get_supported_categories(),
-            DataPreparationModule.get_supported_difficulties(),
-            history=history,
-            stats=stats,
-        )
+        intent = None if history else cache.read("analysis", question, Intent)
+        if intent is None:
+            intent = self.generation_module.analyze_query(
+                question,
+                DataPreparationModule.get_supported_categories(),
+                DataPreparationModule.get_supported_difficulties(),
+                history=history,
+                stats=stats,
+            )
+            if not intent["degraded"]:
+                cache.write("analysis", intent)
         route_type = intent["route"]
         effective_query = intent["standalone_query"]
         search_query = intent["search_query"]
@@ -201,13 +238,18 @@ class RecipeRAGSystem:
         # 3. 检索。列表查询要的是“多道不同的菜”，所以放宽数量并按食谱去重
         logger.info("检索相关文档")
         is_list = route_type == "list"
-        with stats.track("检索"):
-            relevant_chunks, ranking = self.retrieval_module.search_with_ranking(
-                search_query,
-                filters,
-                self.config.list_top_k if is_list else self.config.top_k,
-                diverse=is_list,
-            )
+        top_k = self.config.list_top_k if is_list else self.config.top_k
+        cached = cache.read("retrieval", [search_query, filters, top_k, is_list], Retrieval)
+        if cached:
+            relevant_chunks = [Document(page_content="", metadata=meta) for meta in cached["chunks"]]
+            ranking = cached["ranking"]
+        else:
+            with stats.track("检索"):
+                relevant_chunks, ranking = self.retrieval_module.search_with_ranking(
+                    search_query, filters, top_k, diverse=is_list
+                )
+            chunks = [{k: doc.metadata.get(k) for k in ("parent_id", "rerank_score")} for doc in relevant_chunks]
+            cache.write("retrieval", {"chunks": chunks, "ranking": ranking})
 
         top_score = self._top_rerank_score(relevant_chunks)
         analysis = {
@@ -228,13 +270,13 @@ class RecipeRAGSystem:
         if not relevant_chunks:
             logger.info("未找到相关文档块")
             analysis["refused"] = True
-            return (NO_RESULT_ANSWER, [], analysis) if return_sources else NO_RESULT_ANSWER
+            return NO_RESULT_ANSWER, [], analysis
 
         # 推荐类问题比较宽泛，最高分天然偏低。重排模型不可用时没有分数，也不能按阈值拒答。
         if self._should_refuse(route_type, top_score):
             logger.info("最高重排分数 %.6f 低于阈值 %.6f，拒答", top_score, self.config.refuse_threshold)
             analysis["refused"] = True
-            return (REFUSE_ANSWER, [], analysis) if return_sources else REFUSE_ANSWER
+            return REFUSE_ANSWER, [], analysis
 
         # 4. 子块回溯父文档（完整食谱）
         relevant_docs = self.data_module.get_parent_documents(relevant_chunks)
@@ -243,7 +285,7 @@ class RecipeRAGSystem:
         if not used_docs:
             logger.warning("未找到可放入上下文的父文档")
             analysis["refused"] = True
-            return (NO_RESULT_ANSWER, [], analysis) if return_sources else NO_RESULT_ANSWER
+            return NO_RESULT_ANSWER, [], analysis
 
         sources = [
             {
@@ -258,17 +300,31 @@ class RecipeRAGSystem:
         if not stream:
             analysis["context"] = context
         logger.info("生成回答（%s）", mode)
+
+        def finish(text: str):
+            citations = validate_answer(text, sources, refused=False)
+            analysis["citations"] = citations
+            if citations and citations["has_citation"] and not citations["invalid"] and not intent["degraded"]:
+                public = {k: v for k, v in analysis.items() if k not in {"stats", "context"}}
+                cache.write("answer", {"text": text, "sources": sources, "analysis": public, "context": context})
+
+        def complete_stream(tokens: Iterator[str]) -> Iterator[str]:
+            parts = []
+            try:
+                for token in tokens:
+                    parts.append(token)
+                    yield token
+                finish("".join(parts))
+            finally:
+                cache.release()
+
         answer: str | Iterator[str]
         if stream:
-            answer = self.generation_module.stream_answer(effective_query, context, mode, stats)
+            answer = complete_stream(self.generation_module.stream_answer(effective_query, context, mode, stats))
         else:
             answer = self.generation_module.generate_answer(effective_query, context, mode, stats)
-            analysis["citations"] = validate_answer(answer, sources, refused=False)
-
-        if return_sources:
-            return answer, sources, analysis
-
-        return answer
+            finish(answer)
+        return answer, sources, analysis
 
     @staticmethod
     def _top_rerank_score(chunks: list) -> float | None:

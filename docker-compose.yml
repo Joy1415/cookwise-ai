@@ -4,6 +4,8 @@
 x-common: &common
   image: cookwise-ai
   env_file: .env
+  environment:
+    COOKWISE_REDIS_URL: redis://redis:6379/0
   volumes:
     - ./data:/app/data:ro
     - ./models:/app/models
@@ -11,8 +13,21 @@ x-common: &common
     - hf-cache:/home/app/.cache/huggingface
 
 services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+
   api:
     <<: *common
+    depends_on:
+      - redis
     build: .
     ports:
       - "8000:8000"

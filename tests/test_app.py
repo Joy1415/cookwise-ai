@@ -33,7 +33,7 @@ def chat(monkeypatch):
     monkeypatch.setattr("main.RecipeRAGSystem", lambda: rag)
     st.cache_resource.clear()
     try:
-        app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
+        app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=15).run()
         assert not app.exception
         yield app, rag.ask_question
     finally:

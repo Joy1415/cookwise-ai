@@ -418,6 +418,9 @@
   .composer button svg { width: 18px; height: 18px; }
 
   .hidden { display: none !important; }
+  #localGuide { max-width: 38rem; margin: 12vh auto; padding: 24px; line-height: 1.7; }
+  #localGuide a { color: #ad254b; font-weight: 600; }
+  #localGuide code { display: block; padding: 14px; background: #ffedf1; overflow-wrap: anywhere; }
   .backdrop {
     display: none;
     position: fixed;
@@ -471,6 +474,14 @@
 </style>
 </head>
 <body>
+<main id="localGuide" hidden>
+  <h1>打开 CookWise AI</h1>
+  <p>你正在浏览本地 HTML 文件。食谱和问答需要连接项目的网页服务。</p>
+  <p><a href="http://127.0.0.1:8000/">进入 CookWise 网页 →</a></p>
+  <p>如果链接打不开，请在项目根目录打开 PowerShell，运行以下命令。</p>
+  <code>uv run uvicorn api:app --host 127.0.0.1 --port 8000</code>
+  <p>看到 “Application startup complete” 后，保持终端开启，再点击上面的链接。若使用了其他端口，请访问终端显示的地址。</p>
+</main>
 <div class="app">
   <button class="menu-btn" id="menu" type="button" aria-label="打开菜单">☰</button>
   <div class="backdrop" id="backdrop"></div>
@@ -549,6 +560,14 @@
 </div>
 
 <script>
+if (location.protocol === "file:") {
+  document.querySelector(".app").classList.add("hidden");
+  document.getElementById("localGuide").hidden = false;
+} else {
+  startCookWise();
+}
+
+function startCookWise() {
 // 用 fetch 读 SSE 而不是 EventSource：EventSource 只支持 GET，没法在请求体里带对话历史
 const chat = document.getElementById("chat");
 const form = document.getElementById("form");
@@ -790,6 +809,7 @@ function detailsHtml(question, analysis, sources, stats) {
       ${rows ? `<p><strong>2. 召回与排名</strong></p><table><thead><tr><th>菜品</th><th>章节</th><th>向量名次</th><th>BM25名次</th><th>RRF分数</th><th>重排分数</th><th>结果</th></tr></thead><tbody>${rows}</tbody></table>` : ""}
       ${sourceItems ? `<p><strong>3. 参考食谱</strong></p><ul>${sourceItems}</ul>` : ""}
       ${citationInfo}
+      ${stats?.cache ? `<p>缓存 · 回答 ${escapeHtml(stats.cache.answer)} · 查询分析 ${escapeHtml(stats.cache.analysis)} · 检索 ${escapeHtml(stats.cache.retrieval)}</p>` : ""}
       ${stageRows ? `<p><strong>4. 耗时与 token</strong>（合计 ${escapeHtml(stats.total_seconds)} 秒，${escapeHtml(stats.total_tokens)} tokens）</p><table><thead><tr><th>阶段</th><th>耗时(秒)</th><th>输入tokens</th><th>输出tokens</th></tr></thead><tbody>${stageRows}</tbody></table>` : ""}
     </details>`;
 }
@@ -972,6 +992,7 @@ form.addEventListener("submit", (e) => {
   askQuestion(input.value, true);
 });
 syncBusyControls();
+}
 </script>
 </body>
 </html>

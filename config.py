@@ -77,6 +77,16 @@ class RAGConfig(BaseSettings):
     # 限流规则，格式见 slowapi 文档，例如 "10/minute"
     rate_limit: str = "10/minute"
 
+    # 不提供地址时关闭缓存，API 仍按进程限流。TTL 为 0 可单独关闭某层。
+    redis_url: SecretStr | None = None
+    redis_prefix: str = Field(default="cookwise", pattern=r"^[a-zA-Z0-9:_-]{1,64}$")
+    redis_timeout: float = Field(default=0.3, gt=0)
+    cache_version: str = "1"
+    analysis_ttl: int = Field(default=1800, ge=0)
+    retrieval_ttl: int = Field(default=900, ge=0)
+    answer_ttl: int = Field(default=300, ge=0)
+    cache_wait: float = Field(default=5.0, ge=0)
+
     @classmethod
     def from_dict(cls, config_dict: dict[str, Any]) -> "RAGConfig":
         """从字典创建配置对象"""
@@ -84,7 +94,7 @@ class RAGConfig(BaseSettings):
 
     def to_dict(self) -> dict[str, Any]:
         """转换为字典（不含密钥）"""
-        return self.model_dump(exclude={"deepseek_api_key"})
+        return self.model_dump(exclude={"deepseek_api_key", "redis_url"})
 
 
 # 默认配置实例

@@ -251,6 +251,9 @@ def render_details(details: dict, sources: list):
                 st.caption("回答引用：" + ("、".join(citations["cited"]) or "未标注"))
 
         stats = details.get("stats")
+        if stats and stats.get("cache"):
+            cache = stats["cache"]
+            st.caption(f"缓存 · 回答 {cache['answer']} · 查询分析 {cache['analysis']} · 检索 {cache['retrieval']}")
         if stats and stats["stages"]:
             st.markdown(f"**4. 耗时与 token**（合计 {stats['total_seconds']:.2f} 秒，{stats['total_tokens']} tokens）")
             st.dataframe(

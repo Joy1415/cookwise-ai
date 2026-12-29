@@ -20,6 +20,7 @@
 - **低分拒答与引用检查**：重排最高分低于阈值时直接拒答；回答里的【菜名】必须来自本次放进上下文的食谱。
 - **索引缓存与失效**：向量索引带指纹 manifest，数据、分块或嵌入模型变化时自动重建。
 - **检索评测**：48 条标注问题，对比向量 / BM25 / 混合 / 混合 + 重排四种方案。
+- **Redis 三层缓存与分布式限流**：三个入口共享查询分析、检索与重排、完整回答缓存。API 实例按 IP 共享额度，Redis 断连时自动降级。见[中文学习与实验手册](docs/redis_guide.md)。
 
 ## 架构
 
@@ -39,7 +40,7 @@ flowchart LR
     Parent --> LLM["DeepSeek 生成（流式）"]
 ```
 
-一次问答的 LLM 调用：查询分析 1 次 + 生成回答 1 次。
+普通未命中的问答通常调用模型两次。命中完整回答时两次都省去，命中查询分析时只需生成。无结果或低分拒答会跳过生成。
 
 ## 目录结构
 
@@ -128,10 +129,11 @@ uv run uvicorn api:app --port 8000   # FastAPI：http://localhost:8000 是网页
 
 ```bash
 docker compose up --build -d   # API: http://localhost:8000，Streamlit: http://localhost:8501
-docker compose ps              # 两个服务都显示 (healthy) 即可使用
+docker compose ps              # 检查 redis、api、streamlit 的健康状态
 ```
 
 - 镜像里用 uv 按 `uv.lock` 安装依赖（CPU 版 torch），以非 root 用户 `app` 运行，两个服务都有健康检查。
+- Compose 会为两个应用设置内部 Redis 地址。宿主机仅在回环地址发布 Redis 端口，默认 6379。Redis 不持久化，重启会丢失缓存和共享计数。
 - 数据、模型、索引以 volume 挂载，不打进镜像；HuggingFace 模型缓存在 `hf-cache` 卷里，只在第一次启动时下载。
 - Windows 上如果报 8501 端口不可用（被系统保留），换一个宿主机端口：PowerShell 里先 `$env:STREAMLIT_PORT="8601"` 再启动，然后访问 http://localhost:8601。
 
@@ -151,11 +153,25 @@ docker compose ps              # 两个服务都显示 (healthy) 即可使用
 | 防护 | 配置 | 超出时 |
 |---|---|---|
 | 输入长度：问题最多 500 字，历史最多 20 条、每条最多 2000 字 | 写在 `api.py` | 422 |
-| 按 IP 限流 | `COOKWISE_RATE_LIMIT`，默认 `10/minute` | 429 |
+| 两个接口按 IP 共享额度，缓存命中也计数 | `COOKWISE_RATE_LIMIT`，默认 `10/minute` | 429 |
 
 出错时只返回「服务内部错误」和请求 ID，异常详情写在日志里，用请求 ID 查找。
 
-局限：限流计数存在进程内存里，部署多个实例时各算各的，需要换成 Redis 或在网关层限流；部署在 Nginx 等反向代理后面时，所有请求看起来都来自代理的地址，需要让 uvicorn 带 `--proxy-headers` 启动并配置信任的代理地址。
+本机启动时，设置 `COOKWISE_REDIS_URL=redis://127.0.0.1:6379/0` 后启用共享限流和缓存。未设置或故障期间按进程限流，实例总额度可能变大。反向代理部署要正确配置信任的代理地址。Streamlit 和命令行直接调用 RAG，绕过 HTTP 限流。
+
+## 免费体验缓存与并发压测
+
+需先安装依赖并启动 Docker Desktop。首次使用若缺少 `.env`，可用空密钥的示例文件。模拟模式无需模型或食谱。
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+docker compose up -d --wait redis
+$env:COOKWISE_TEST_REDIS_URL = "redis://127.0.0.1:6379/0"
+uv run python -m eval.load_test --requests 20 --concurrency 1 5 --output .cache-demo.json
+uv run pytest tests/test_cache.py -q
+```
+
+详见[八章学习手册](docs/redis_guide.md)、[压测结果解读](eval/load_results.md)和[模拟原始报告](eval/load_simulated.json)。默认模拟使用真实 HTTP 和 Redis，分析、检索、生成用固定延迟替代。只有显式加 `--real` 才会请求已启动的本机真实服务，可能产生费用。
 
 ## 检索评测
 

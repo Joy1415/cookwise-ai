@@ -34,6 +34,7 @@ class RequestStats:
 
     def __init__(self):
         self.stages: list[dict[str, Any]] = []
+        self.cache = dict.fromkeys(("answer", "analysis", "retrieval"), "skip")
 
     @contextmanager
     def track(self, name: str):
@@ -54,6 +55,7 @@ class RequestStats:
     def to_dict(self) -> dict[str, Any]:
         return {
             "stages": list(self.stages),
+            "cache": self.cache.copy(),
             "total_seconds": round(sum(s["seconds"] for s in self.stages), 3),
             "total_tokens": sum(s["input_tokens"] + s["output_tokens"] for s in self.stages),
         }

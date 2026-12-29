@@ -328,7 +328,8 @@ def run_full_eval(limit: int | None, no_threshold: bool) -> None:
     if limit is not None:
         samples = samples[:limit]
 
-    config = DEFAULT_CONFIG.model_copy()
+    # 评测每次都应实际执行分析、检索和生成，避免重复问题污染耗时与用量。
+    config = DEFAULT_CONFIG.model_copy(update={"redis_url": None})
     if no_threshold:
         config.refuse_threshold = None
     rag = RecipeRAGSystem(config)

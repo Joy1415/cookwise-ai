@@ -1,0 +1,699 @@
+{
+  "mode": "simulated",
+  "requests_per_group": 60,
+  "python": "3.12.10",
+  "os": "Windows",
+  "groups": [
+    {
+      "layers": "off",
+      "concurrency": 1,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 7.35,
+      "p50_ms": 135.45,
+      "p95_ms": 139.71,
+      "p99_ms": 142.9,
+      "ttft_p95_ms": 116.2,
+      "cache": {
+        "analysis": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "retrieval": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 60,
+        "retrieval": 60,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "analysis",
+      "concurrency": 1,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 8.12,
+      "p50_ms": 121.35,
+      "p95_ms": 142.37,
+      "p99_ms": 150.01,
+      "ttft_p95_ms": 120.32,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "retrieval": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 60,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "retrieval",
+      "concurrency": 1,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 11.27,
+      "p50_ms": 75.21,
+      "p95_ms": 148.85,
+      "p99_ms": 155.49,
+      "ttft_p95_ms": 130.7,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "retrieval": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 12,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "all",
+      "concurrency": 1,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 26.74,
+      "p50_ms": 8.82,
+      "p95_ms": 143.88,
+      "p99_ms": 160.97,
+      "ttft_p95_ms": 119.81,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "skip": 48,
+          "hit_rate": 0.0
+        },
+        "retrieval": {
+          "miss": 12,
+          "skip": 48,
+          "hit_rate": 0.0
+        },
+        "answer": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 12,
+        "generation": 12
+      }
+    },
+    {
+      "layers": "off",
+      "concurrency": 5,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 32.48,
+      "p50_ms": 131.84,
+      "p95_ms": 227.59,
+      "p99_ms": 246.82,
+      "ttft_p95_ms": 199.97,
+      "cache": {
+        "analysis": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "retrieval": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 60,
+        "retrieval": 60,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "analysis",
+      "concurrency": 5,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 39.95,
+      "p50_ms": 120.45,
+      "p95_ms": 143.43,
+      "p99_ms": 158.78,
+      "ttft_p95_ms": 124.1,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "retrieval": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 60,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "retrieval",
+      "concurrency": 5,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 45.8,
+      "p50_ms": 90.44,
+      "p95_ms": 154.84,
+      "p99_ms": 200.19,
+      "ttft_p95_ms": 135.87,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "retrieval": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "generation": 60,
+        "retrieval": 12
+      }
+    },
+    {
+      "layers": "all",
+      "concurrency": 5,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 75.24,
+      "p50_ms": 30.39,
+      "p95_ms": 182.32,
+      "p99_ms": 191.86,
+      "ttft_p95_ms": 153.29,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "skip": 48,
+          "hit_rate": 0.0
+        },
+        "retrieval": {
+          "miss": 12,
+          "skip": 48,
+          "hit_rate": 0.0
+        },
+        "answer": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 12,
+        "generation": 12
+      }
+    },
+    {
+      "layers": "off",
+      "concurrency": 10,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 55.42,
+      "p50_ms": 151.09,
+      "p95_ms": 258.68,
+      "p99_ms": 281.69,
+      "ttft_p95_ms": 224.67,
+      "cache": {
+        "analysis": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "retrieval": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 60,
+        "retrieval": 60,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "analysis",
+      "concurrency": 10,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 54.94,
+      "p50_ms": 157.25,
+      "p95_ms": 227.28,
+      "p99_ms": 277.04,
+      "ttft_p95_ms": 198.43,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "retrieval": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 60,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "retrieval",
+      "concurrency": 10,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 65.23,
+      "p50_ms": 116.49,
+      "p95_ms": 236.16,
+      "p99_ms": 285.74,
+      "ttft_p95_ms": 193.77,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "retrieval": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 12,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "all",
+      "concurrency": 10,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 52.9,
+      "p50_ms": 131.03,
+      "p95_ms": 299.61,
+      "p99_ms": 462.7,
+      "ttft_p95_ms": 347.52,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "skip": 48,
+          "hit_rate": 0.0
+        },
+        "retrieval": {
+          "miss": 12,
+          "skip": 48,
+          "hit_rate": 0.0
+        },
+        "answer": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 12,
+        "generation": 12
+      }
+    },
+    {
+      "layers": "off",
+      "concurrency": 20,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 75.89,
+      "p50_ms": 218.67,
+      "p95_ms": 302.74,
+      "p99_ms": 307.78,
+      "ttft_p95_ms": 248.09,
+      "cache": {
+        "analysis": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "retrieval": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 60,
+        "retrieval": 60,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "analysis",
+      "concurrency": 20,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 87.82,
+      "p50_ms": 188.15,
+      "p95_ms": 310.4,
+      "p99_ms": 348.27,
+      "ttft_p95_ms": 266.61,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "retrieval": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 60,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "retrieval",
+      "concurrency": 20,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 75.19,
+      "p50_ms": 207.64,
+      "p95_ms": 413.39,
+      "p99_ms": 485.08,
+      "ttft_p95_ms": 355.54,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "retrieval": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 12,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "all",
+      "concurrency": 20,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 75.57,
+      "p50_ms": 193.15,
+      "p95_ms": 395.24,
+      "p99_ms": 471.52,
+      "ttft_p95_ms": 386.88,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "skip": 48,
+          "hit_rate": 0.0
+        },
+        "retrieval": {
+          "miss": 12,
+          "skip": 48,
+          "hit_rate": 0.0
+        },
+        "answer": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 12,
+        "generation": 12
+      }
+    },
+    {
+      "layers": "off",
+      "concurrency": 50,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 50.96,
+      "p50_ms": 873.45,
+      "p95_ms": 1069.45,
+      "p99_ms": 1072.71,
+      "ttft_p95_ms": 1041.69,
+      "cache": {
+        "analysis": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "retrieval": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 60,
+        "retrieval": 60,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "analysis",
+      "concurrency": 50,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 99.13,
+      "p50_ms": 385.58,
+      "p95_ms": 537.71,
+      "p99_ms": 555.3,
+      "ttft_p95_ms": 521.7,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "retrieval": {
+          "skip": 60,
+          "hit_rate": null
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 60,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "retrieval",
+      "concurrency": 50,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 112.71,
+      "p50_ms": 361.57,
+      "p95_ms": 451.78,
+      "p99_ms": 496.07,
+      "ttft_p95_ms": 442.73,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "retrieval": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        },
+        "answer": {
+          "skip": 60,
+          "hit_rate": null
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 12,
+        "generation": 60
+      }
+    },
+    {
+      "layers": "all",
+      "concurrency": 50,
+      "status": {
+        "ok": 60
+      },
+      "errors_pct": 0.0,
+      "success_qps": 101.61,
+      "p50_ms": 354.95,
+      "p95_ms": 479.84,
+      "p99_ms": 581.52,
+      "ttft_p95_ms": 495.79,
+      "cache": {
+        "analysis": {
+          "miss": 12,
+          "skip": 48,
+          "hit_rate": 0.0
+        },
+        "retrieval": {
+          "miss": 12,
+          "skip": 48,
+          "hit_rate": 0.0
+        },
+        "answer": {
+          "miss": 12,
+          "hit": 48,
+          "hit_rate": 0.8
+        }
+      },
+      "total_tokens": 0,
+      "calls": {
+        "analysis": 12,
+        "retrieval": 12,
+        "generation": 12
+      }
+    }
+  ],
+  "workload": "80% warm, 20% unique; alternating JSON/SSE; simulated 20+40+60 ms"
+}

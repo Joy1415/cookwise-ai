@@ -41,3 +41,7 @@ logs/
 Thumbs.db
 # 学习资料，不公开
 docs/*.html
+
+# 本地真实模型压测报告
+eval/load_real.json
+.cache-demo.json
