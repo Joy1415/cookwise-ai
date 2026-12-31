@@ -259,3 +259,7 @@ uv run pre-commit install      # 安装 git 钩子：每次提交前自动运行
 ## 项目演示视频
 
 [观看操作演示（约 55 秒）](docs/CookWise-demo-final.mp4)
+
+
+https://github.com/user-attachments/assets/0f2caa1a-0272-411b-9d34-77915986defd
+
