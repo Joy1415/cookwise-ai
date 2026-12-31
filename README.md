@@ -255,3 +255,7 @@ uv run pre-commit install      # 安装 git 钩子：每次提交前自动运行
 ## License
 
 本项目衍生自采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 许可协议的 [All-in-RAG](https://github.com/datawhalechina/all-in-rag)，因此同样遵循 **CC BY-NC-SA 4.0** 协议（署名 - 非商业性使用 - 相同方式共享）。详情见 [LICENSE](./LICENSE)。
+
+## 项目演示视频
+
+[观看操作演示（约 55 秒）](docs/CookWise-demo-final.mp4)
